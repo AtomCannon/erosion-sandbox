@@ -131,12 +131,12 @@ Shader "Terrarium/Terrain"
                         else if (stage < 1.5) fc = soilC * (0.78 + 0.4 * fur);                                         // hoed
                         else if (stage < 2.5)
                         {
-                            float3 young = float3(0.33, 0.52, 0.18), tall = float3(0.40, 0.54, 0.19), gold = float3(0.70, 0.47, 0.13);
+                            float3 young = float3(0.33, 0.52, 0.18), tall = float3(0.40, 0.54, 0.19), gold = float3(0.58, 0.46, 0.18);
                             float3 crop = growth < 0.6 ? lerp(young, tall, growth / 0.6) : lerp(tall, gold, smoothstep(0.65, 1.0, growth));
                             float closed = smoothstep(0.3, 0.6, growth);                    // rows close over the soil
                             fc = lerp(soilC, crop * (0.85 + 0.25 * n3), lerp(fur * saturate(growth * 3), 1, closed));
                         }
-                        else if (stage < 3.5) fc = float3(0.75, 0.51, 0.14) * (0.85 + 0.25 * nz) * (0.9 + 0.12 * fur);    // ripe: colours here are linear, so wheat gold sits low in blue
+                        else if (stage < 3.5) fc = float3(0.62, 0.49, 0.19) * (0.85 + 0.25 * nz) * (0.9 + 0.12 * fur);    // ripe: colours here are linear, so wheat gold sits low in blue
                         else fc = lerp(float3(0.52, 0.42, 0.22), soilC, 0.2 + 0.3 * fur) * (0.9 + 0.15 * nz);              // stubble
                         float m = wsame + rag;
                         col = lerp(col, fc, smoothstep(0.42, 0.58, m));
