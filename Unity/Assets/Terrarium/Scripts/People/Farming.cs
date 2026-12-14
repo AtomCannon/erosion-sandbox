@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Terrarium
 {
-    public enum BuildingType { Longhouse, Granary }
+    public enum BuildingType { Longhouse, Granary, MineHead }
 
     public sealed class Building
     {
@@ -313,7 +313,7 @@ namespace Terrarium
                         f.work += ReapHaPerDay * kk / Mathf.Max(.05f, f.Ha);
                         if (f.work >= 1)
                         {
-                            float yield = f.Ha * PersonDaysPerHa * f.fert * f.health * (1 - .4f * Mathf.Clamp01(sim.Climate.dryYear));
+                            float yield = f.Ha * PersonDaysPerHa * f.fert * f.health * (1 - .4f * Mathf.Clamp01(sim.Climate.dryYear)) * (1 + (ToolFactor(b) - 1) * .6f);   // metal sickles and hoes help a little
                             b.food += yield; b.harvest += yield;
                             f.stage = FieldStage.Stubble; f.work = -1; f.growth = 0; f.cropYears++;
                             f.fert = Mathf.Max(0, f.fert - .09f); f.health = 1;
@@ -331,6 +331,7 @@ namespace Terrarium
             else if (b.projects.Count > 0)
             {
                 // --- the slack season: clearing and building
+                float tfB = ToolFactor(b);
                 var pr = b.projects[0];
                 int take = Mathf.CeilToInt(workers.Count * .4f);
                 for (int k = 0; k < take && workers.Count > 0 && pr.labour > 0; k++)
@@ -338,7 +339,7 @@ namespace Terrarium
                     var p = workers[workers.Count - 1]; if (p.age < 14) break;
                     workers.RemoveAt(workers.Count - 1);
                     p.work = Work.Build; p.site = pr.site + Jitter() * .6f;
-                    pr.labour -= (.5f + p.skill) * (.35f + .65f * p.health);
+                    pr.labour -= (.5f + p.skill) * (.35f + .65f * p.health) * tfB;
                 }
                 if (pr.labour <= 0) { b.projects.RemoveAt(0); pr.done(); }
             }
@@ -405,6 +406,7 @@ namespace Terrarium
                         nb.households.Add(h);
                     }
                     float share = b.food * half / (b.households.Count + half); b.food -= share; nb.food = share;
+                    for (int g = 0; g < GoodCount; g++) { float s2 = b.goods[g] * half / (b.households.Count + half); b.goods[g] -= s2; nb.goods[g] += s2; }
                     // fields of the families who left go to those who stayed
                     foreach (var f in b.fields) if (!b.households.Contains(f.owner)) f.owner = b.households[(int)(R() * b.households.Count)];
                     t.bands.Add(nb);

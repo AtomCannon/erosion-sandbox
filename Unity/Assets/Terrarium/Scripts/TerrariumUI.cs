@@ -320,12 +320,13 @@ namespace Terrarium
             if (!hasHit || !sim.EcoAt(hit.x, hit.z, out var e, out var e2)) return;
             var lines = new System.Collections.Generic.List<string>();
             int mat = Mathf.Clamp(Mathf.FloorToInt(e.w), 0, 4); float cover = e.w - mat;
-            string rock = Rocks[Mathf.Clamp(Mathf.RoundToInt(e2.x), 0, 3)];
+            string rock = Rocks[Mathf.Clamp(Mathf.FloorToInt(e2.x), 0, 3)];
+            bool bare = e2.x - Mathf.Floor(e2.x) > .3f;   // only what lies bare at the surface can be seen
             lines.Add(mat == 0 ? $"Bare {rock}" : $"{Materials[mat]} over {rock} bedrock");
             lines.Add($"Elevation {(hit.y - sim.seaLevel) * 3.281f:#,0} ft above the sea" + (e.y > .05f ? $", water {e.y * 3.281f:0.#} ft deep" : ""));
             if (cover > .2f) lines.Add(sim.Climate.temp < 3 ? "Snow or ice cover" : "Ice");
             int ore = Mathf.RoundToInt(e2.y);
-            if (ore > 0) lines.Add(Ores[Mathf.Clamp(ore, 0, 6)] + (e2.z > .5f ? " (rich)" : ""));
+            if (ore > 0 && bare) lines.Add(Ores[Mathf.Clamp(ore, 0, 6)] + (e2.z > .5f ? " (rich)" : ""));
             if (e2.w > .01f) lines.Add("Specks of gold in the river gravel");
             bool soilOk = sim.SoilAt(hit.x, hit.z, out var e4, out var e5);
             var plz = sim.PlantsAt(hit.x, hit.z);

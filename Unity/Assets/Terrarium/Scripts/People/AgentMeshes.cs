@@ -158,6 +158,21 @@ namespace Terrarium
             return b.Make("Granary");
         }
 
+        /// <summary>A mine head: a timber windlass over the shaft, with a little roof against the rain.</summary>
+        public static Mesh MineHead()
+        {
+            var b = new B();
+            foreach (var x in new[] { -.42f, .42f })
+            {
+                b.Box(new Vector3(x, .32f, -.2f), new Vector3(.08f, .64f, .08f), .55f);           // trestle legs
+                b.Box(new Vector3(x, .32f, .2f), new Vector3(.08f, .64f, .08f), .55f);
+            }
+            b.Box(new Vector3(0, .58f, 0), new Vector3(1f, .1f, .1f), .7f);                       // the winding drum
+            b.Box(new Vector3(0, .02f, 0), new Vector3(.7f, .04f, .7f), .35f);                    // the shaft collar
+            b.Roof(new Vector3(0, 0, 0), .9f, .7f, .7f, .95f, .9f);
+            return b.Make("MineHead");
+        }
+
         /// <summary>A campfire: a ring of stones and glowing embers.</summary>
         public static Mesh Fire()
         {

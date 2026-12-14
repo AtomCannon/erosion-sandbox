@@ -22,6 +22,9 @@ namespace Terrarium
         // from the simulation
         public readonly float[] height, water, slope, snow, grass, shrub, broad, conifer, gw, fire, boulders, turbid, organic;
         public readonly byte[] mat;
+        // geology at the bedrock surface: rock type, ore in the block (truth, for test pits and mines),
+        // its richness, how bare it lies (what a passer-by could notice), gold in the stream gravel
+        public readonly byte[] rock, ore; public readonly float[] oreRich, bare, placer;
         public readonly float[] waterDist;   // blocks to the nearest open water (capped)
         // living food stocks kept here (person-days of food per block, or a 0..1 grazing index)
         public readonly float[] plantFood, forage, fish;
@@ -36,6 +39,7 @@ namespace Terrarium
             grass = new float[n]; shrub = new float[n]; broad = new float[n]; conifer = new float[n];
             gw = new float[n]; fire = new float[n]; boulders = new float[n]; turbid = new float[n]; organic = new float[n];
             mat = new byte[n]; waterDist = new float[n];
+            rock = new byte[n]; ore = new byte[n]; oreRich = new float[n]; bare = new float[n]; placer = new float[n];
             plantFood = new float[n]; forage = new float[n]; fish = new float[n];
         }
 
@@ -66,6 +70,11 @@ namespace Terrarium
                 turbid[i] = water[i] > .03f ? sim.Eco[c + 2] : 0;
                 grass[i] = sim.Eco3[c]; shrub[i] = sim.Eco3[c + 1]; broad[i] = sim.Eco3[c + 2]; conifer[i] = sim.Eco3[c + 3];
                 gw[i] = sim.Eco4[c + 1]; organic[i] = sim.Eco4[c + 2]; fire[i] = sim.Eco5[c + 1]; boulders[i] = sim.Eco5[c + 3];
+                if (sim.Eco2 != null)
+                {
+                    float rx = sim.Eco2[c]; rock[i] = (byte)Mathf.Clamp(Mathf.FloorToInt(rx), 0, 3); bare[i] = rx - Mathf.Floor(rx);
+                    ore[i] = (byte)Mathf.Clamp(Mathf.RoundToInt(sim.Eco2[c + 1]), 0, 6); oreRich[i] = sim.Eco2[c + 2]; placer[i] = sim.Eco2[c + 3];
+                }
             }
             for (int y = 0; y < G; y++)
                 for (int x = 0; x < G; x++)

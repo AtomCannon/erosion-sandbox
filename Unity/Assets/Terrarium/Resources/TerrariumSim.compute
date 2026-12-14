@@ -1015,7 +1015,7 @@ void Derive(uint3 id : SV_DispatchThreadID)
 // ---------------------------------------------------------------- ecology summary for agents and the UI
 // One texel per uEcoStep x uEcoStep block.
 // E  = mean height, mean water depth, vegetation (or turbidity under water), top material + snow/ice cover
-// E2 = bedrock type, exposed ore type, ore richness seen, placer gold
+// E2 = bedrock type + how bare the ore (or rock) is (fraction), ore type in the block, its richness, placer gold
 // E3 = plant cover (grass, shrubs, broadleaf, conifer)
 // E4 = glacier ice (m), groundwater saturation, organic matter, pH
 // E5 = permafrost, fire (burning > 1, else scar), stand age (years), boulders
@@ -1047,16 +1047,26 @@ void Eco(uint3 id : SV_DispatchThreadID)
     oE3[g] = pl / cnt;
     oE4[g] = e4 / cnt;
     oE5[g] = e5 / cnt;
-    // what a person standing here could see: bedrock type, an exposed ore body, gold glinting in the gravel
+    // the rock at the bedrock surface: its type, how bare it is (what a passer-by could see), and the
+    // richest ore body anywhere in the block, which only a test pit or a mine reveals unless it is bare
     float4 g1 = G1[c0], g2 = G2[c0], g3 = G3[c0];
     float bf; int band = rockBand(a0.x, g1, g3, bf);
-    float coverC = a0.y + a0.z + a0.w + b0.x;
-    float2 ore = depositAt(a0.x, g1, g2, g3);
-    float seen = smoothstep(0.5, 0.05, coverC);
+    float2 ore = 0; float seen = 0, seenAll = 0;
     float placer = 0;
-    for (int j2 = 0; j2 < uEcoStep; j2 += stride)
-        for (int i2 = 0; i2 < uEcoStep; i2 += stride) placer = max(placer, P[g * uEcoStep + int2(i2, j2)].z);
-    oE2[g] = float4(band, seen > 0.3 ? ore.x : 0, ore.y * seen, placer);
+    int ostride = max(1, uEcoStep / 4);
+    for (int j2 = 0; j2 < uEcoStep; j2 += ostride)
+        for (int i2 = 0; i2 < uEcoStep; i2 += ostride)
+        {
+            int2 q = g * uEcoStep + int2(i2, j2);
+            float4 aq = L1[q], bq = L2[q];
+            float2 d = depositAt(aq.x, G1[q], G2[q], G3[q]);
+            float sq = smoothstep(0.5, 0.05, aq.y + aq.z + aq.w + bq.x);
+            seenAll = max(seenAll, sq);
+            if (d.x > 0 && d.y > ore.y) { ore = d; seen = sq; }
+            placer = max(placer, P[q].z);
+        }
+    if (ore.x == 0) seen = seenAll;
+    oE2[g] = float4(band + min(0.99, seen), ore.x, ore.y, placer);
 }
 
 // ---------------------------------------------------------------- cached heights for the next step

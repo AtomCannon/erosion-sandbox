@@ -154,6 +154,18 @@ namespace Terrarium
                 }
             }
 
+            // what each people has found: ore as small triangles in its colour, mines ringed, empty test pits as grey specks
+            foreach (var t in soc.tribes)
+                foreach (var f in t.finds.Values)
+                {
+                    if (!Screen(cam, World(life.Land.Center(f.block), 1), out var fp)) continue;
+                    if (f.state == FindState.Barren) { Disc(fp, 1.6f * px, new Color(.75f, .75f, .72f, .55f)); continue; }
+                    var oc = OreColor(f.ore); if (f.state == FindState.WorkedOut) oc.a = .45f;
+                    float sz = (f.mine != null ? 6.5f : 4.5f) * px;
+                    Tri(fp, sz + 1.6f * px, new Color(0, 0, 0, .6f)); Tri(fp, sz, oc);
+                    if (f.mine != null && !f.mine.done) Ring(fp, sz + 3.5f * px, 1.6f * px, Color.Lerp(t.color, Color.white, .3f));
+                }
+
             // settlements: villages as diamonds, camps as rings, sized by their people
             foreach (var t in soc.tribes)
                 foreach (var b in t.bands)
@@ -233,6 +245,16 @@ namespace Terrarium
             V(p + u, c); V(p + rt, c); V(p - u, c);
             V(p + u, c); V(p - u, c); V(p - rt, c);
         }
+        static Color OreColor(int ore) => ore switch
+        {
+            1 => new Color(.85f, .85f, .80f), 2 => new Color(.15f, .15f, .17f), 3 => new Color(.75f, .32f, .18f),
+            4 => new Color(.25f, .80f, .55f), 5 => new Color(.45f, .50f, .62f), _ => new Color(1f, .82f, .2f)
+        };
+        static void Tri(Vector2 p, float r, Color c)
+        {
+            V(p + new Vector2(0, r), c); V(p + new Vector2(r * .9f, -r * .6f), c); V(p + new Vector2(-r * .9f, -r * .6f), c);
+        }
+
         static void Arrow(Vector2 from, Vector2 tip, Color c, float size)
         {
             var d = tip - from; if (d.sqrMagnitude < 1e-3f) return; d.Normalize();
@@ -325,7 +347,7 @@ namespace Terrarium
 
             // the peoples' cards, top right
             float W = UnityEngine.Screen.width / s, pw = 330, lineH = 15;
-            float ph = 34; foreach (var t in soc.tribes) ph += 74 + lineH * Mathf.Max(1, soc.tribes.Count - 1);
+            float ph = 34; foreach (var t in soc.tribes) ph += 74 + 16 + lineH * Mathf.Max(1, soc.tribes.Count - 1);
             ph += 64;
             ph = Mathf.Min(ph, H - 340);
             panelRect = new Rect(W - pw - 14, 60, pw, ph);
@@ -350,6 +372,16 @@ namespace Terrarium
                     Fill(new Rect(br.x, br.y, br.width * t.traits[k], br.height), Color.Lerp(t.color, Color.white, .25f));
                     GUI.Label(new Rect(br.x, tr.y, bw + 8, 14), TraitShort[k], new GUIStyle(cardText) { fontSize = 9, wordWrap = false });
                 }
+                // know-how and works
+                {
+                    var known = new List<string>();
+                    for (int bit = 1; bit <= (int)Tech.Boats; bit <<= 1) if (((int)t.techs & bit) != 0) known.Add(Society.TechName((Tech)bit));
+                    int mines = 0, finds = 0; foreach (var b in t.bands) foreach (var m in b.mines) if (!m.done) mines++;
+                    foreach (var f in t.finds.Values) if (f.state == FindState.Confirmed || f.placer) finds++;
+                    string kh = (known.Count > 0 ? string.Join(", ", known) : "stone and fire only") + (finds > 0 ? $" · {finds} finds" : "") + (mines > 0 ? $" · {mines} mines" : "");
+                    var kr = GUILayoutUtility.GetRect(pw - 28, 16);
+                    GUI.Label(kr, kh, new GUIStyle(cardText) { fontSize = 10, wordWrap = false, normal = { textColor = new Color(.80f, .84f, .86f) } });
+                }
                 foreach (var o in soc.tribes)
                 {
                     if (o == t) continue;
@@ -361,7 +393,7 @@ namespace Terrarium
                 }
             }
             GUILayout.Space(8);
-            GUILayout.Label("Diamonds are villages, rings are camps. Moving arcs are people on the road: gold traders, green carriers of food, pale beggars, red raiders. C hides this view.", cardText);
+            GUILayout.Label("Diamonds are villages, rings are camps. Moving arcs are people on the road: gold traders, green carriers of food, pale beggars, red raiders. Triangles are ore a people has found (green copper, grey tin, rust iron, gold, white flint, black coal), ringed where it is mined; grey specks are test pits that found nothing. C hides this view.", cardText);
             GUILayout.EndArea();
             GUI.matrix = old;
         }

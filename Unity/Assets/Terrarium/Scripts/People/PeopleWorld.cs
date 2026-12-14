@@ -33,7 +33,7 @@ namespace Terrarium
             public MaterialPropertyBlock mpb = new MaterialPropertyBlock();
             public float kind, minPx, maxBoost;
         }
-        Layer persons, huts, fires, animals, houses, granaries;
+        Layer persons, huts, fires, animals, houses, granaries, mineheads;
         readonly List<Layer> layers = new List<Layer>();
 
         void OnEnable()
@@ -47,6 +47,7 @@ namespace Terrarium
             fires = MakeLayer(AgentMeshes.Fire(), shader, 3, 5f, 8);
             houses = MakeLayer(AgentMeshes.Longhouse(), shader, 4, 10f, 6);
             granaries = MakeLayer(AgentMeshes.Granary(), shader, 4, 6f, 6);
+            mineheads = MakeLayer(AgentMeshes.MineHead(), shader, 4, 6f, 6);
             if (sim.N > 0) OnGenerated();
         }
 
@@ -145,6 +146,12 @@ namespace Terrarium
                 if (day % 10 == 0) AskPlan();
             }
             Structures.Flush();
+            // pits, shafts and spoil heaps are cut into the real ground, a few a frame
+            for (int nd = 0; nd < 3 && Society.digs.Count > 0; nd++)
+            {
+                var d = Society.digs[0]; Society.digs.RemoveAt(0);
+                sim.Brush(d.mode, d.metres, d.mat, d.cell.x, d.cell.y, d.radius);
+            }
             if (guard >= 40) dayAcc = 0;   // far behind (huge speed): skip rather than stall the frame
             float dayFrac = Mathf.Repeat(sim.SimTime / dayLen, 1f);
             if (wildlife) Wild.Move(dts, dayLen);
@@ -180,7 +187,7 @@ namespace Terrarium
                         if (!bl.built) continue;
                         // timber and daub, a touch of the tribe's colour in the paint
                         var wall = Color.Lerp(new Color(.55f, .45f, .34f), tc, .12f);
-                        (bl.type == BuildingType.Granary ? granaries : houses).list.Add(new Agent { a = new Vector4(bl.pos.x, bl.pos.y, bl.yaw, bl.lengthM), b = new Vector4(wall.r, wall.g, wall.b, 0) });
+                        (bl.type == BuildingType.Granary ? granaries : bl.type == BuildingType.MineHead ? mineheads : houses).list.Add(new Agent { a = new Vector4(bl.pos.x, bl.pos.y, bl.yaw, bl.lengthM), b = new Vector4(wall.r, wall.g, wall.b, 0) });
                     }
                     foreach (var p in b.People())
                     {
@@ -262,7 +269,19 @@ namespace Terrarium
                     lines.Add($"{houses} longhouses, {ha:0.0} ha of fields ({sown:0.0} ha under crop)" + (near.projects.Count > 0 ? $", working on a {near.projects[0].what}" : ""));
                 }
                 lines.Add(TraitLine(near.tribe));
+                if (near.tribe.techs != Tech.None)
+                {
+                    var known = new List<string>();
+                    for (int bit = 1; bit <= (int)Tech.Boats; bit <<= 1) if (((int)near.tribe.techs & bit) != 0) known.Add(Society.TechName((Tech)bit));
+                    lines.Add("Know " + string.Join(", ", known));
+                }
+                string stores = Stores(near);
+                if (stores.Length > 0) lines.Add(stores);
             }
+            foreach (var b in Society.AllBands)
+                foreach (var m in b.mines)
+                    if (Vector2.Distance(m.cell, at) < 25)
+                        lines.Add($"{(m.ore == 1 ? "A flint pit" : "A " + Society.OreNames[m.ore] + " mine")} of the {b.name}, {m.depth * 3.281f:0} ft deep, {m.mined:0} loads won" + (m.done ? ", abandoned" : ""));
             var herd = Wild.Nearest(at, 30, false);
             if (herd != null) lines.Add(herd.species == Species.Wolf ? $"A pack of {herd.count} wolves" : $"A herd of {herd.count} {Wildlife.Names[(int)herd.species]}" + (herd.energy < .35f ? ", thin and hungry" : ""));
             int ci = Structures.Cell(at), fid = Structures.fieldOf[ci];
@@ -286,6 +305,17 @@ namespace Terrarium
                 if (k > .5f) lines.Add(f > k * .6f ? "Plenty of fish" : f > k * .25f ? "Some fish" : "Few fish left");
             }
             else if (Land.plantFood[i] > Land.AreaHa * 2) lines.Add("Berries, nuts and roots to gather");
+        }
+
+        static string Stores(Band b)
+        {
+            var g = b.goods; var parts = new List<string>();
+            void Add(Good k, string name) { if (g[(int)k] >= 1) parts.Add($"{g[(int)k]:0} {name}"); }
+            Add(Good.Pots, "pots"); Add(Good.Flint, "loads of flint"); Add(Good.CopperOre, "of copper ore"); Add(Good.TinOre, "of tin ore"); Add(Good.IronOre, "of iron ore");
+            Add(Good.Charcoal, "of charcoal"); Add(Good.Copper, "ingots of copper"); Add(Good.Bronze, "of bronze"); Add(Good.Iron, "of iron"); Add(Good.Gold, "of gold");
+            float tools = g[(int)Good.CopperTools] + g[(int)Good.BronzeTools] + g[(int)Good.IronTools];
+            if (tools >= 1) parts.Add($"{tools:0} metal tools");
+            return parts.Count > 0 ? "Stores: " + string.Join(", ", parts) : "";
         }
 
         static string TraitLine(Tribe t)

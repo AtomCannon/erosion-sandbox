@@ -172,6 +172,8 @@ namespace Terrarium
                 float swap = Mathf.Min(180, Mathf.Min(from.food, to.food) * .04f);
                 from.food += swap * .5f; to.food += swap * .5f;
                 r.standing = Mathf.Min(1, r.standing + .04f);
+                SwapGoods(from, to);
+                LearnFrom(to, from.tribe); LearnFrom(from, to.tribe);
                 bool fromFarms = from.settled, toFarms = to.settled;
                 string goods = fromFarms && !toFarms ? "grain for meat and hides" : !fromFarms && toFarms ? "hides and meat for grain" : "flint and hides";
                 if (R() < .1f) Note(r, $"Traders of the {from.name} exchanged {goods} with the {to.name}");
