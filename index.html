@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Erosion sandbox</title>
+<meta name="claude:search" content="A real-time isometric 3D sandbox where water erodes layered sand, silt, gravel, clay and rock. Sculpt and paint the ground, place springs and drains, set ocean edges, tides, waves and rain, and watch channels, sand bars and deltas form. A GPU shallow-water and sediment-transport simulation in the spirit of a terrain erosion toy or falling-sand game in 3D.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#18130f;--panel:rgba(34,27,21,.88);--ink:#f4e9d6;--mute:#bca98d;--sand:#e9cf9b;--sea:#41d8c8;--line:rgba(233,207,155,.16);--hi:rgba(65,216,200,.18)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:14px/1.4 Manrope,system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+.vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 46%,transparent 52%,rgba(8,5,3,.55))}
+.panel{position:fixed;background:var(--panel);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+button,select{font:inherit;color:inherit}
+button{background:transparent;border:1px solid transparent;border-radius:9px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--sea);outline-offset:1px}
+#tools{left:12px;top:12px;padding:6px;display:flex;flex-direction:column;gap:2px;max-height:calc(100% - 24px);overflow:auto;width:150px}
+#tools button{display:flex;align-items:center;gap:9px;text-align:left;padding:7px 9px;min-height:38px;font-weight:600;color:var(--mute)}
+#tools button:hover{color:var(--ink);background:rgba(255,255,255,.04)}
+#tools button[aria-pressed=true]{color:var(--ink);background:var(--hi);border-color:rgba(65,216,200,.4)}
+#tools svg{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#tools kbd{margin-left:auto;font:600 13px Manrope;opacity:.45}
+#world{right:12px;top:12px;width:280px;max-height:calc(100% - 24px);overflow:auto;padding:14px 16px 16px}
+#world h1{font-size:22px;line-height:1.05;margin:0 0 2px;font-weight:800;letter-spacing:-.01em}
+#world .sub{color:var(--mute);margin:0 0 12px;font-size:13px}
+.row{display:flex;gap:6px;align-items:center;margin:8px 0}
+.btn{border:1px solid var(--line);padding:8px 11px;min-height:38px;font-weight:600;background:rgba(255,255,255,.03)}
+.btn:hover{border-color:rgba(233,207,155,.4)}
+.btn.pri{background:var(--sea);color:#08201e;border-color:var(--sea)}
+select{background:#2a211a;border:1px solid var(--line);border-radius:9px;padding:8px;min-height:38px;flex:1}
+h2{font-size:13px;font-weight:700;color:var(--sand);margin:16px 0 6px}
+.sl{display:grid;grid-template-columns:1fr auto;gap:2px 8px;margin:7px 0;font-size:13px}
+.sl span:last-child{color:var(--mute);font-variant-numeric:tabular-nums}
+.sl input{grid-column:1/-1}
+input[type=range]{width:100%;accent-color:var(--sea);height:22px;margin:0}
+#edges{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:4px}
+#edges button{border:1px solid var(--line);padding:6px 4px;min-height:44px;font-size:13px;line-height:1.15}
+#edges button b{display:block;font-size:13px}
+#edges button[data-m="2"]{background:rgba(65,216,200,.2);border-color:rgba(65,216,200,.5)}
+#edges button[data-m="1"]{background:rgba(233,207,155,.1);border-color:rgba(233,207,155,.4)}
+#edges .mid{display:grid;place-items:center;border-radius:9px;background:repeating-linear-gradient(45deg,#3a2e24 0 6px,#33281f 6px 12px);font-size:13px;color:var(--mute)}
+#brush{left:50%;transform:translateX(-50%);bottom:12px;padding:8px 12px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:calc(100% - 24px)}
+#mats{display:flex;gap:4px}
+#mats button{display:flex;align-items:center;gap:6px;padding:6px 9px;min-height:38px;border:1px solid var(--line);font-size:13px;font-weight:600}
+#mats button i{width:14px;height:14px;border-radius:4px;display:block}
+#mats button[aria-pressed=true]{border-color:var(--sand);background:rgba(233,207,155,.12)}
+#brush .sl{margin:0;width:130px}
+#insp{left:12px;bottom:12px;padding:10px 12px;font-size:13px;min-width:190px;max-width:240px;color:var(--mute)}
+#insp b{color:var(--ink)}
+#insp .bar{display:flex;height:10px;border-radius:3px;overflow:hidden;margin:6px 0 4px}
+#help{left:50%;top:50%;transform:translate(-50%,-50%);padding:20px 22px;width:min(460px,calc(100% - 32px));z-index:5}
+#help h3{margin:0 0 8px;font-size:20px}
+#help ul{margin:8px 0 14px;padding-left:18px;color:var(--mute)}
+#help li{margin:3px 0}#help b{color:var(--ink)}
+#err{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:9;padding:24px;text-align:center}
+#err[hidden],#help[hidden]{display:none}
+#hidebtn{display:none}
+@media(max-width:820px){
+ #tools{width:auto;flex-direction:row;flex-wrap:wrap;max-width:calc(100% - 24px);top:auto;bottom:118px;left:12px;right:12px}
+ #tools kbd,#tools span{display:none}
+ #world{width:min(280px,calc(100% - 24px));max-height:60%}
+ #world.min>*:not(header){display:none}
+ #hidebtn{display:inline-block}
+ #insp{display:none}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="Erosion sandbox scene"></canvas>
+<div class="vig"></div>
+<nav id="tools" class="panel" aria-label="Tools"></nav>
+<aside id="world" class="panel">
+ <header><div class="row" style="margin:0;justify-content:space-between;align-items:flex-start"><div><h1>Erosion sandbox</h1><p class="sub" id="stat">Starting…</p></div><button class="btn" id="hidebtn">Hide</button></div></header>
+ <div class="row"><button class="btn pri" id="play" style="flex:1">Pause</button><button class="btn" id="undo" title="Undo (Ctrl+Z)">Undo</button><button class="btn" id="helpbtn">Help</button></div>
+ <h2>Landscape</h2>
+ <div class="row"><select id="scen" aria-label="Scenario"></select></div>
+ <div class="row"><select id="res" aria-label="Resolution"><option value="256">Grid 256 (fast)</option><option value="384" selected>Grid 384</option><option value="512">Grid 512 (detailed)</option></select><button class="btn" id="regen">New seed</button></div>
+ <h2>Edges of the map</h2>
+ <div id="edges"></div>
+ <h2>Water and weather</h2>
+ <div id="sliders"></div>
+ <div class="row" style="justify-content:space-between"><span id="srcs" style="color:var(--mute);font-size:13px"></span><button class="btn" id="clrsrc">Remove springs</button></div>
+</aside>
+<div id="brush" class="panel"><div id="mats"></div><div class="sl"><span>Brush size</span><span id="bsv"></span><input type="range" id="bsize" min="2" max="40" step="1" value="9"></div><div class="sl"><span>Strength</span><span id="bstv"></span><input type="range" id="bstr" min="0.05" max="1" step="0.05" value="0.5"></div></div>
+<div id="insp" class="panel"><b>Under the cursor</b><div id="ii">Move over the map</div></div>
+<div id="help" class="panel" role="dialog" aria-label="How to play">
+ <h3>Shape the land, let water do the rest</h3>
+ <div style="color:var(--mute)">The ground is built from stacked layers of rock, clay, gravel, sand and silt. Each one erodes at its own rate. Water picks up grains where it runs fast and drops them where it slows down.</div>
+ <ul>
+  <li><b>Left drag</b> uses the selected tool. Keys 1 to 0 switch tools.</li>
+  <li><b>Right drag</b> rotates the view, <b>middle drag</b> or WASD pans, and the <b>wheel</b> zooms.</li>
+  <li><b>Spring</b> and <b>Drain</b> are placed with a click. Click one again to remove it.</li>
+  <li>Click the edge buttons to make a side of the map a wall, an open outflow, or the sea.</li>
+  <li><b>Space</b> pauses, <b>Ctrl+Z</b> undoes, and <b>[ ]</b> change the brush size.</li>
+ </ul>
+ <button class="btn pri" id="helpok">Start</button>
+</div>
+<div id="err" hidden><div><h1 style="font-size:28px;margin:0 0 8px">This needs WebGL2</h1><p style="color:var(--mute);max-width:440px"></p></div></div>
+
+<script>
+(()=>{
+const $=s=>document.querySelector(s);
+const cv=$('#c');
+const fail=m=>{const e=$('#err');e.hidden=false;e.querySelector('p').textContent=m;};
+const gl=cv.getContext('webgl2',{antialias:true,alpha:false,powerPreference:'high-performance'});
+if(!gl){fail('Your browser did not provide WebGL2. Try a recent Chrome, Edge, Firefox or Safari on a computer with a graphics card.');return;}
+if(!gl.getExtension('EXT_color_buffer_float')){fail('Your graphics driver cannot render to floating-point textures (EXT_color_buffer_float), which the simulation needs.');return;}
+
+/* ---------------- GLSL ---------------- */
+const HDR=`#version 300 es
+precision highp float;precision highp int;precision highp sampler2D;
+`;
+const COM=`
+uniform int N;
+uniform sampler2D uL1,uL2,uW,uF,uS,uD;
+uniform float uT,uSea,uTide,uWave,uDt;
+uniform ivec4 uEdge;
+bool inside(ivec2 p){return p.x>=0&&p.y>=0&&p.x<N&&p.y<N;}
+ivec2 cl(ivec2 p){return clamp(p,ivec2(0),ivec2(N-1));}
+float terr(ivec2 p){vec4 a=texelFetch(uL1,p,0);return a.x+a.y+a.z+a.w+texelFetch(uL2,p,0).x;}
+float oceanLevel(ivec2 p){float s=float(p.x)*.7+float(p.y)*.7;return uSea+uTide+uWave*(.62*sin(uT*1.35-s*.06)+.38*sin(uT*.77-s*.035+1.7));}
+float oceanBand(ivec2 p){float b=0.,n=float(N-1);
+ if(uEdge.x==2)b=max(b,1.-float(p.y)/5.);
+ if(uEdge.y==2)b=max(b,1.-(n-float(p.x))/5.);
+ if(uEdge.z==2)b=max(b,1.-(n-float(p.y))/5.);
+ if(uEdge.w==2)b=max(b,1.-float(p.x)/5.);
+ return clamp(b,0.,1.);}
+`;
+const VQ=HDR+`void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0,1);}`;
+
+/* pipe-model water flux */
+const FS_FLUX=HDR+COM+`
+out vec4 o;
+float fl(float f,float hc,float tc,ivec2 q,int em,ivec2 p){
+ float hn;
+ if(inside(q))hn=terr(q)+texelFetch(uW,q,0).x;
+ else if(em==0)return 0.;
+ else if(em==1)hn=tc;
+ else hn=max(oceanLevel(p),tc);
+ return max(0.,f+uDt*9.81*(hc-hn));
+}
+void main(){
+ ivec2 p=ivec2(gl_FragCoord.xy);
+ float tc=terr(p);float d=texelFetch(uW,p,0).x;float hc=tc+d;
+ vec4 f=texelFetch(uF,p,0);
+ f*=clamp(1.-uDt*(.03+.3/(d*4.+.25)),0.,1.);
+ vec4 nf=vec4(fl(f.x,hc,tc,p+ivec2(-1,0),uEdge.w,p),fl(f.y,hc,tc,p+ivec2(1,0),uEdge.y,p),
+              fl(f.z,hc,tc,p+ivec2(0,-1),uEdge.x,p),fl(f.w,hc,tc,p+ivec2(0,1),uEdge.z,p));
+ float s=nf.x+nf.y+nf.z+nf.w;
+ if(s>0.)nf*=min(1.,d/(s*uDt));
+ o=nf;
+}`;
+
+/* water depth, velocity, sediment transport, foam */
+const FS_WATER=HDR+COM+`
+uniform float uRain,uEvap;
+uniform vec4 uSrc[8];uniform int uNSrc;
+layout(location=0) out vec4 oW;layout(location=1) out vec4 oS;
+vec4 F(ivec2 q){return inside(q)?texelFetch(uF,q,0):vec4(0);}
+vec4 sedIn(ivec2 q,float f){if(!inside(q)||f<=0.)return vec4(0);return texelFetch(uS,q,0)*min(1.,uDt*f/max(texelFetch(uW,q,0).x,1e-5));}
+float foamAt(vec2 x){x=clamp(x,vec2(0),vec2(float(N-1)));ivec2 i=ivec2(floor(x));vec2 t=fract(x);
+ float a=texelFetch(uW,cl(i),0).w,b=texelFetch(uW,cl(i+ivec2(1,0)),0).w,c=texelFetch(uW,cl(i+ivec2(0,1)),0).w,e=texelFetch(uW,cl(i+ivec2(1,1)),0).w;
+ return mix(mix(a,b,t.x),mix(c,e,t.x),t.y);}
+void main(){
+ ivec2 p=ivec2(gl_FragCoord.xy);
+ vec4 w=texelFetch(uW,p,0);float d=w.x;vec4 f=texelFetch(uF,p,0);
+ ivec2 pw=p+ivec2(-1,0),pe=p+ivec2(1,0),pn=p+ivec2(0,-1),ps=p+ivec2(0,1);
+ vec4 Fw=F(pw),Fe=F(pe),Fn=F(pn),Fs=F(ps);
+ float fin=Fw.y+Fe.x+Fn.w+Fs.z,fout=f.x+f.y+f.z+f.w;
+ float dn=max(0.,d+uDt*(fin-fout));
+ float wx=(Fw.y-f.x+f.y-Fe.x)*.5,wz=(Fn.w-f.z+f.w-Fs.z)*.5;
+ float da=(d+dn)*.5;
+ vec2 v=vec2(wx,wz)/max(da,.03);
+ if(da<.002)v=vec2(0);
+ float sp=length(v);if(sp>7.)v*=7./sp;
+ vec4 S=texelFetch(uS,p,0)*(1.-min(1.,uDt*fout/max(d,1e-5)));
+ S+=sedIn(pw,Fw.y)+sedIn(pe,Fe.x)+sedIn(pn,Fn.w)+sedIn(ps,Fs.z);
+ float foam=foamAt(vec2(p)-v*uDt)*(1.-uDt*(.35+.5*smoothstep(1.,.2,sp)));
+ for(int i=0;i<8;i++){
+  if(i>=uNSrc)break;
+  vec4 s=uSrc[i];float k=1.-smoothstep(s.z*.45,s.z,length(vec2(p)-s.xy));
+  if(k<=0.)continue;
+  if(s.w>0.){dn+=s.w*uDt*k/(1.8*s.z*s.z);foam+=uDt*k*.5;}
+  else{float rm=min(dn,-s.w*uDt*k/(1.8*s.z*s.z)+uDt*k*.5);if(dn>0.)S*=1.-rm/dn;dn-=rm;}
+ }
+ dn+=uRain*uDt;dn=max(0.,dn-uEvap*uDt);
+ float b=oceanBand(p);
+ if(b>0.){float td=max(0.,oceanLevel(p)-terr(p));dn=mix(dn,td,b);S*=1.-b*.25;}
+ float rise=(dn-d)/uDt;
+ foam+=uDt*(.2*max(0.,sp-2.6)+1.2*max(0.,rise-.5)*step(dn,1.5)*step(.05,dn));
+ if(dn<.004)foam*=.85;
+ foam=clamp(foam,0.,1.6);
+ if(isnan(dn)||isinf(dn)){dn=0.;v=vec2(0);S=vec4(0);}
+ oW=vec4(dn,v,foam);oS=max(S,vec4(0));
+}`;
+
+/* hydraulic erosion + deposition + vegetation */
+const FS_ERODE=HDR+COM+`
+uniform float uKc,uEro,uGrow;
+layout(location=0) out vec4 o1;layout(location=1) out vec4 o2;layout(location=2) out vec4 o3;
+const float KE[5]=float[5](.003,.05,.22,1.,.85);
+const float VC[5]=float[5](2.6,.95,1.05,.3,.2);
+const int CL[5]=int[5](2,0,2,1,0);
+const float SET[3]=float[3](.22,1.6,4.5);
+const float VCC[3]=float[3](.12,.28,.95);
+const int DL[3]=int[3](4,3,2);
+float cap(float sp,float vc,float df,float sl){return uKc*max(sp-vc,0.)*sp*df*(1.+2.5*sl);}
+void main(){
+ ivec2 p=ivec2(gl_FragCoord.xy);
+ vec4 a=texelFetch(uL1,p,0),b=texelFetch(uL2,p,0),w=texelFetch(uW,p,0),S=texelFetch(uS,p,0);
+ float m[5]=float[5](a.x,a.y,a.z,a.w,b.x);
+ float sc[3]=float[3](S.x,S.y,S.z);
+ float veg=b.y,wet=b.z,d=w.x,sp=length(w.yz);
+ float hl=terr(cl(p+ivec2(-1,0))),hr=terr(cl(p+ivec2(1,0))),hu=terr(cl(p+ivec2(0,-1))),hd=terr(cl(p+ivec2(0,1)));
+ float sl=min(length(vec2(hr-hl,hd-hu))*.5,2.);
+ float df=smoothstep(0.,.07,d)*min(d,1.2);
+ int ti=0;for(int i=4;i>=1;i--){if(m[i]>.001){ti=i;break;}}
+ float er=0.,dep=0.;
+ if(d>.003){
+  int c=CL[ti];
+  float def=cap(sp,VC[ti],df,sl)-sc[c];
+  if(def>0.){er=min(m[ti],def*min(1.,KE[ti]*uEro*uDt*(1.-.85*veg)));m[ti]-=er;sc[c]+=er;}
+ }
+ for(int c=0;c<3;c++){
+  float ex=d<.003?sc[c]:sc[c]-cap(sp,VCC[c],df,sl);
+  if(ex>0.){float q=d<.003?ex:ex*min(1.,SET[c]*uDt/max(d,.15));sc[c]-=q;m[DL[c]]+=q;dep+=q;}
+ }
+ float h=m[0]+m[1]+m[2]+m[3]+m[4];
+ float nv=(texelFetch(uL2,cl(p+ivec2(1,0)),0).y+texelFetch(uL2,cl(p+ivec2(-1,0)),0).y+texelFetch(uL2,cl(p+ivec2(0,1)),0).y+texelFetch(uL2,cl(p+ivec2(0,-1)),0).y)*.25;
+ wet=d>.015?1.:max(0.,wet-uDt*.025);
+ if(d<.015&&wet<.3&&ti>=1&&sl<.9&&h>uSea+.35)veg+=uGrow*uDt*(.00003+nv*.0025)*(1.-veg)*(ti==2?.35:1.);
+ if(d>.04)veg-=uDt*.05*min(d,1.);
+ veg-=(er+dep)*10.;
+ veg=clamp(veg,0.,1.);
+ o1=vec4(m[0],m[1],m[2],m[3]);o2=vec4(m[4],veg,wet,b.w);o3=vec4(sc[0],sc[1],sc[2],0);
+}`;
+
+/* thermal slumping by angle of repose */
+const FS_THERM=HDR+COM+`
+uniform float uK;
+layout(location=0) out vec4 o1;layout(location=1) out vec4 o2;
+const float TAN[5]=float[5](99.,1.5,.85,.68,.45);
+struct C{float h;int t;float th;float tn;};
+C info(ivec2 q){vec4 a=texelFetch(uL1,q,0),b=texelFetch(uL2,q,0);float m[5]=float[5](a.x,a.y,a.z,a.w,b.x);
+ C c;c.h=a.x+a.y+a.z+a.w+b.x;c.t=0;for(int i=4;i>=1;i--){if(m[i]>.002){c.t=i;break;}}c.th=m[c.t];
+ float tn=TAN[c.t];float d=texelFetch(uW,q,0).x;if(d>.05)tn*=.8;else if(b.z>.5)tn*=1.15;c.tn=tn+b.y*.6;return c;}
+float tr(C a,C b,float dist){if(a.t==0)return 0.;return min(a.th*.12,max(0.,(a.h-b.h)-a.tn*dist)*.5*uK);}
+void main(){
+ ivec2 p=ivec2(gl_FragCoord.xy);
+ vec4 a=texelFetch(uL1,p,0),b=texelFetch(uL2,p,0);
+ float m[5]=float[5](a.x,a.y,a.z,a.w,b.x);
+ C c=info(p);
+ for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+  if(i==0&&j==0)continue;ivec2 q=p+ivec2(i,j);if(!inside(q))continue;
+  C n=info(q);float ds=(i!=0&&j!=0)?1.4142:1.;
+  m[c.t]-=tr(c,n,ds);m[n.t]+=tr(n,c,ds);
+ }
+ o1=vec4(m[0],m[1],m[2],m[3]);o2=vec4(m[4],b.yzw);
+}`;
+
+/* brush */
+const FS_BRUSH=HDR+COM+`
+uniform vec4 uB;uniform int uMode,uMat;
+layout(location=0) out vec4 o1;layout(location=1) out vec4 o2;layout(location=2) out vec4 o3;
+void main(){
+ ivec2 p=ivec2(gl_FragCoord.xy);
+ vec4 a=texelFetch(uL1,p,0),b=texelFetch(uL2,p,0),w=texelFetch(uW,p,0);
+ float m[5]=float[5](a.x,a.y,a.z,a.w,b.x);
+ float r=length(vec2(p)-uB.xy)/uB.z;
+ float amt=uB.w*exp(-3.*r*r)*step(r,1.3);
+ if(amt>0.){
+  if(uMode==0){m[uMat]+=amt;float cv=amt*.7;for(int i=4;i>=0;i--){if(i<=uMat)break;float t=min(m[i],cv);m[i]-=t;m[uMat]+=t;cv-=t;}}
+  else if(uMode==1){float rr=amt;for(int i=4;i>=0;i--){float t=min(m[i],rr);m[i]-=t;rr-=t;}}
+  else if(uMode==2){float av=0.;for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++)av+=terr(cl(p+ivec2(i,j)));av/=25.;
+   float h=m[0]+m[1]+m[2]+m[3]+m[4];float dl=(av-h)*min(1.,amt*1.5);
+   int ti=0;for(int i=4;i>=1;i--){if(m[i]>.001){ti=i;break;}}
+   if(dl>0.)m[ti]+=dl;else{float rr=-dl;for(int i=4;i>=0;i--){float t=min(m[i],rr);m[i]-=t;rr-=t;}}}
+  else if(uMode==3){float cv=amt*.8;for(int i=4;i>=0;i--){if(i<=uMat)break;float t=min(m[i],cv);m[i]-=t;m[uMat]+=t;cv-=t;}
+   if(cv>0.&&m[uMat]<.3){for(int i=4;i>=0;i--){if(i<uMat&&m[i]>.001){float t=min(m[i],cv);m[i]-=t;m[uMat]+=t;break;}}}}
+  else if(uMode==4)w.x+=amt;
+  else if(uMode==5)w.x=max(0.,w.x-amt);
+  else if(uMode==6)b.y=min(1.,b.y+amt*.5);
+  else if(uMode==7)b.y=max(0.,b.y-amt);
+ }
+ o1=vec4(m[0],m[1],m[2],m[3]);o2=vec4(m[4],b.yzw);o3=w;
+}`;
+
+/* derived render data: terrain h, surface h, turbidity, foam */
+const FS_DERIV=HDR+COM+`
+out vec4 o;
+void main(){ivec2 p=ivec2(gl_FragCoord.xy);float h=terr(p);vec4 w=texelFetch(uW,p,0);vec4 s=texelFetch(uS,p,0);
+ o=vec4(h,h+w.x,(s.x+s.y*.45+s.z*.15)/max(w.x,.08),w.w);}`;
+
+/* ---- rendering ---- */
+const RC=COM+`
+uniform mat4 uVP;uniform vec3 uSun,uView;uniform vec4 uBrush;uniform vec4 uSrc[8];uniform int uNSrc;
+const float VEX=2.;
+float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
+float shade(vec3 p){
+ float s=1.,t=.5;float n=float(N);
+ for(int i=0;i<30;i++){
+  vec3 q=p+uSun*t;vec2 uv=(q.xz+n*.5+.5)/n;
+  if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.||q.y>70.)break;
+  float h=texture(uD,uv).x*VEX;
+  s=min(s,clamp((q.y-h)/(.09*t)+.2,0.,1.));
+  if(s<.02)break;
+  t+=.6+t*.13;
+ }
+ return s;
+}
+vec3 marks(vec3 col,vec2 xz){
+ float n=float(N)*.5;
+ if(uBrush.z>0.){float bd=length(xz-uBrush.xy);col=mix(col,vec3(1.,.97,.88),smoothstep(.55,0.,abs(bd-uBrush.z))*.8);}
+ for(int i=0;i<8;i++){if(i>=uNSrc)break;vec4 s=uSrc[i];float dd=length(xz-(s.xy-n));
+  vec3 mc=s.w>0.?vec3(.4,.95,1.):vec3(1.,.42,.35);
+  col=mix(col,mc,smoothstep(.6,0.,abs(dd-s.z))*.9);col=mix(col,mc,smoothstep(.9,.3,dd)*.9);}
+ return col;
+}
+`;
+const VS_TER=HDR+RC+`
+layout(location=0) in vec2 aP;
+out vec3 vPos,vNor;out vec4 vM;out float vM4,vAO,vH;out vec3 vI;
+float H(ivec2 q){return texelFetch(uD,cl(q),0).x;}
+const ivec2 O8[8]=ivec2[8](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1),ivec2(1,1),ivec2(-1,1),ivec2(1,-1),ivec2(-1,-1));
+void main(){
+ ivec2 p=ivec2(aP);vec4 a=texelFetch(uL1,p,0),b=texelFetch(uL2,p,0);float d=texelFetch(uW,p,0).x;
+ float h=a.x+a.y+a.z+a.w+b.x;
+ vNor=normalize(vec3((H(p-ivec2(1,0))-H(p+ivec2(1,0)))*VEX,2.,(H(p-ivec2(0,1))-H(p+ivec2(0,1)))*VEX));
+ float s4=smoothstep(0.,.6,b.x)*.85,s3=smoothstep(0.,.2,a.w)*(1.-s4),r=1.-s4-s3;
+ float s2=smoothstep(0.,.2,a.z)*r;r-=s2;float s1=smoothstep(0.,.2,a.y)*r;r-=s1;
+ vM=vec4(max(r,0.),s1,s2,s3);vM4=s4;
+ float o=0.;for(int i=0;i<8;i++){o+=max(0.,H(p+O8[i]*3)-h)+.5*max(0.,H(p+O8[i]*9)-h);}
+ vAO=clamp(1.-o*.02,.4,1.);
+ vI=vec3(b.y,b.z,d);vH=h;
+ vPos=vec3(aP.x-float(N)*.5,h*VEX,aP.y-float(N)*.5);
+ gl_Position=uVP*vec4(vPos,1);
+}`;
+const FS_TER=HDR+RC+`
+in vec3 vPos,vNor;in vec4 vM;in float vM4,vAO,vH;in vec3 vI;out vec4 o;
+float caus(vec2 p){p*=.55;float a=noise(p+vec2(uT*.31,uT*.19)),b=noise(p*1.37-vec2(uT*.23,-uT*.29));return pow(1.-abs(a-b),9.);}
+void main(){
+ vec3 n=normalize(vNor);
+ vec2 xz=vPos.xz;
+ float n1=noise(xz*.31),n2=noise(xz*1.6),n3=noise(xz*7.);
+ float nz=n1*.5+n2*.3+n3*.2;
+ vec3 rock=vec3(.53,.48,.44)*(.82+.25*n2)*(.92+.08*sin(vPos.y*.8+n1*3.));
+ vec3 clay=vec3(.66,.41,.30)*(.9+.2*nz);
+ vec3 grav=mix(vec3(.46,.44,.40),vec3(.66,.62,.55),step(.55,noise(xz*5.3)))*(.85+.2*n3);
+ vec3 sand=vec3(.92,.80,.60)*(.92+.12*nz);
+ vec3 silt=vec3(.68,.58,.43)*(.9+.15*nz);
+ vec3 col=rock*vM.x+clay*vM.y+grav*vM.z+sand*vM.w+silt*vM4;
+ float veg=vI.x;
+ col=mix(col,vec3(.40,.50,.24)*(.75+.45*nz),smoothstep(.04,.5,veg)*.8);
+ col*=1.-smoothstep(.3,1.,veg)*.25;
+ col*=mix(1.,.66,clamp(vI.y,0.,1.));
+ col*=mix(.8,1.,smoothstep(uSea+uTide-.2,uSea+uTide+1.6,vH))*(.94+.1*smoothstep(uSea+3.,uSea+9.,vH));
+ float dw=vI.z;
+ col*=mix(vec3(1),vec3(.72,.9,.93),smoothstep(0.,2.5,dw));
+ float sh=shade(vPos+n*.05);
+ float dif=max(dot(n,uSun),0.);
+ vec3 lit=col*(vec3(1.,.92,.78)*1.18*dif*sh+vec3(.46,.58,.72)*.5*vAO*(.6+.4*n.y)+vec3(.12,.09,.06)*(1.-n.y));
+ if(dw>.02)lit+=vec3(.75,1.,.95)*caus(xz)*.45*exp(-dw*.4)*smoothstep(.02,.15,dw)*sh;
+ lit=marks(lit,xz);
+ o=vec4(lit,1);
+}`;
+const VS_WAT=HDR+RC+`
+layout(location=0) in vec2 aP;
+out vec3 vPos,vNor;out float vD,vTb,vFm;out vec2 vV;
+float sf(ivec2 q,float s0){vec4 e=texelFetch(uD,cl(q),0);return (e.y-e.x)>.004?e.y:s0;}
+void main(){
+ ivec2 p=ivec2(aP);vec4 w=texelFetch(uW,p,0);vec4 e=texelFetch(uD,p,0);
+ float d=w.x,y=e.y;
+ if(d<=.004){float m=-1e3;
+  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec4 q=texelFetch(uD,cl(p+ivec2(i,j)),0);if(q.y-q.x>.004)m=max(m,q.y);}
+  y=m>-1e2?m:e.x-.25;}
+ vNor=normalize(vec3((sf(p-ivec2(1,0),y)-sf(p+ivec2(1,0),y))*VEX,2.,(sf(p-ivec2(0,1),y)-sf(p+ivec2(0,1),y))*VEX));
+ vD=d;vV=w.yz;vTb=e.z;vFm=e.w;
+ vPos=vec3(aP.x-float(N)*.5,y*VEX,aP.y-float(N)*.5);
+ gl_Position=uVP*vec4(vPos,1);
+}`;
+const FS_WAT=HDR+RC+`
+in vec3 vPos,vNor;in float vD,vTb,vFm;in vec2 vV;out vec4 o;
+float rip(vec2 p){
+ float ph=fract(uT*.35),ph2=fract(uT*.35+.5),w=abs(1.-2.*ph);vec2 f=vV*1.4;
+ float a=noise(p*.8-f*ph)*.6+noise(p*2.1-f*ph+3.)*.4;
+ float b=noise(p*.8-f*ph2+7.)*.6+noise(p*2.1-f*ph2+11.)*.4;
+ float still=noise(p*.55+vec2(uT*.17,uT*.11))*.5+noise(p*1.6-vec2(uT*.21,-uT*.16))*.5;
+ return mix(a,b,w)*min(1.,length(vV)*.5+.1)+still*.18;
+}
+void main(){
+ if(vD<.0015)discard;
+ vec2 xz=vPos.xz;float r0=rip(xz),rx=rip(xz+vec2(.2,0)),rz=rip(xz+vec2(0,.2));
+ vec3 n=normalize(vNor+vec3(r0-rx,0.,r0-rz)*1.3);
+ vec3 V=uView,L=uSun;float sh=shade(vPos+vec3(0,.05,0));
+ float fr=.03+.97*pow(1.-max(dot(n,V),0.),5.);
+ vec3 wc=mix(vec3(.32,.88,.80),vec3(.05,.46,.56),smoothstep(.3,8.,vD));
+ float tb=clamp(vTb*7.,0.,.85);
+ wc=mix(wc,vec3(.63,.51,.34),tb);
+ float al=1.-exp(-vD*(.42+tb*5.));al=mix(.14,.93,al);
+ vec3 R=reflect(-V,n);vec3 sky=mix(vec3(.80,.87,.92),vec3(.40,.60,.82),clamp(R.y,0.,1.));
+ vec3 col=wc*(vec3(1.,.95,.85)*(.45+.55*max(dot(n,L),0.))*mix(.5,1.,sh)+vec3(.18,.27,.32));
+ col=mix(col,sky,fr*.55);
+ float spc=pow(max(dot(n,normalize(L+V)),0.),180.)*sh*2.2;col+=vec3(1.,.95,.85)*spc;
+ float fn=noise(xz*1.7+vec2(uT*.25,uT*.12))*.65+noise(xz*5.-vec2(uT*.4,0))*.35;
+ float fm=smoothstep(.3,.8,vFm*(.5+fn));
+ fm=max(fm,smoothstep(.2,.0,vD)*smoothstep(.45,.75,fn)*.6*min(1.,uWave*4.)*smoothstep(1.2,.3,abs(vPos.y/VEX-uSea-uTide)));
+ col=mix(col,vec3(.97,.98,.96)*(.72+.28*sh),fm);al=max(al,fm*.95);
+ al*=smoothstep(.0015,.03,vD);al=clamp(max(al,spc),0.,1.);
+ col=marks(col,xz);
+ o=vec4(col,al);
+}`;
+const VS_SKIRT=HDR+RC+`
+layout(location=0) in vec2 aP;layout(location=1) in float aB;layout(location=2) in vec2 aNr;
+uniform int uMode;
+out vec3 vPos;out vec4 vC;out float vTop,vD;out vec2 vNr;
+void main(){ivec2 p=ivec2(aP);vec4 a=texelFetch(uL1,p,0),b=texelFetch(uL2,p,0);float h=a.x+a.y+a.z+a.w+b.x;float d=texelFetch(uW,p,0).x;
+ vC=vec4(a.x,a.x+a.y,a.x+a.y+a.z,a.x+a.y+a.z+a.w)*VEX;vTop=h*VEX;vD=d*VEX;
+ float y=uMode==0?(aB>.5?-6.:h):(aB>.5?h:h+(d>.004?d:0.));y*=uMode==0&&aB>.5?1.:VEX;
+ vPos=vec3(aP.x-float(N)*.5+aNr.x*.5,y,aP.y-float(N)*.5+aNr.y*.5);vNr=aNr;gl_Position=uVP*vec4(vPos,1);}`;
+const FS_SKIRT=HDR+RC+`
+uniform int uMode;
+in vec3 vPos;in vec4 vC;in float vTop,vD;in vec2 vNr;out vec4 o;
+void main(){
+ vec3 n=vec3(vNr.x,0.,vNr.y);float y=vPos.y;float dif=max(dot(n,uSun),0.);
+ if(uMode==1){float dep=vTop+vD-y;vec3 c=mix(vec3(.27,.80,.75),vec3(.04,.33,.42),smoothstep(0.,14.,dep));
+  o=vec4(c*(.55+.45*dif),.78);return;}
+ float u=vPos.x*vNr.y+vPos.z*vNr.x;float nz=noise(vec2(u*.4,y*2.))*.5+noise(vec2(u*2.,y*7.))*.5;
+ vec3 c;
+ if(y<0.)c=vec3(.21,.15,.11)*(.85+.2*nz);
+ else if(y<vC.x)c=vec3(.42,.39,.37)*(.8+.3*nz)*(.9+.1*sin(y*4.+nz*3.));
+ else if(y<vC.y)c=vec3(.62,.38,.27)*(.85+.25*nz);
+ else if(y<vC.z)c=mix(vec3(.42,.40,.36),vec3(.62,.58,.52),step(.55,noise(vec2(u,y)*4.)));
+ else if(y<vC.w)c=vec3(.88,.76,.56)*(.88+.18*nz);
+ else c=vec3(.50,.43,.34)*(.9+.15*nz);
+ float edge=smoothstep(.25,0.,vTop-y);c=mix(c,c*1.15,edge);
+ o=vec4(c*(vec3(1.,.92,.8)*dif*.9+vec3(.45,.5,.58)*.55),1);
+}`;
+const VS_VEG=HDR+RC+`
+layout(location=0) in vec3 aV;layout(location=1) in vec3 aVN;layout(location=2) in vec4 aI;
+uniform int uKind;
+out vec3 vPos,vN,vC;
+void main(){
+ ivec2 p=ivec2(floor(aI.xy));vec4 b=texelFetch(uL2,p,0);float d=texelFetch(uW,p,0).x;float h=texelFetch(uD,p,0).x;
+ float thr=uKind==0?.12+aI.z*.55:.4+aI.z*.5;
+ float s=smoothstep(thr,thr+.22,b.y)*(1.-smoothstep(.08,.45,d));
+ if(s<.04){gl_Position=vec4(2,2,2,1);vPos=vN=vC=vec3(0);return;}
+ float sz=uKind==0?(.7+aI.w*1.1):(.9+aI.w*.8);
+ vec3 lp=aV*sz*s;
+ lp.xz+=vec2(sin(uT*1.3+aI.x*.37),cos(uT*1.1+aI.y*.29))*.04*lp.y;
+ vPos=vec3(aI.x-float(N)*.5,h*VEX-.2*s,aI.y-float(N)*.5)+lp;
+ vN=aVN;
+ if(uKind==0)vC=aI.z>.86?mix(vec3(.70,.33,.52),vec3(.80,.45,.62),aI.w):mix(vec3(.30,.43,.19),vec3(.52,.58,.26),aI.w);
+ else vC=mix(vec3(.17,.31,.17),vec3(.27,.42,.20),aI.w);
+ gl_Position=uVP*vec4(vPos,1);
+}`;
+const FS_VEG=HDR+RC+`
+in vec3 vPos,vN,vC;out vec4 o;
+void main(){vec3 n=normalize(vN);float sh=shade(vPos+vec3(0,.3,0));
+ vec3 c=vC*(vec3(1.,.92,.78)*1.1*max(dot(n,uSun),0.)*sh+vec3(.42,.55,.66)*.55*(.55+.45*n.y));
+ o=vec4(c,1);}`;
+const VS_PT=HDR+`layout(location=0) in vec4 aP;uniform mat4 uVP;uniform float uPx;out float vA;
+void main(){gl_Position=uVP*vec4(aP.xyz,1);gl_PointSize=uPx*(aP.w>1.?.8:1.2);vA=fract(aP.w);}`;
+const FS_PT=HDR+`in float vA;out vec4 o;void main(){vec2 c=gl_PointCoord-.5;float r=dot(c,c);if(r>.25)discard;o=vec4(.92,.97,1.,vA*(1.-r*3.));}`;
+const VS_PICK=HDR+COM+`layout(location=0) in vec2 aP;uniform mat4 uVP;out vec3 vP;
+void main(){ivec2 p=ivec2(aP);float h=texelFetch(uD,p,0).x;vP=vec3(aP.x,h,aP.y);gl_Position=uVP*vec4(aP.x-float(N)*.5,h*2.,aP.y-float(N)*.5,1);}`;
+const FS_PICK=HDR+`in vec3 vP;out vec4 o;void main(){o=vec4(vP,1);}`;
+
+/* ---------------- GL helpers ---------------- */
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+ if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){const log=gl.getShaderInfoLog(s);console.error(log,src.split('\n').map((l,i)=>(i+1)+': '+l).join('\n'));throw new Error(log);}return s;}
+function prog(vs,fs){const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,vs));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);
+ if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+ const u={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
+ for(let i=0;i<n;i++){const a=gl.getActiveUniform(p,i);u[a.name.replace('[0]','')]={l:gl.getUniformLocation(p,a.name),t:a.type};}
+ return{p,u};}
+function use(pr,U){gl.useProgram(pr.p);let unit=0;
+ for(const k in pr.u){const e=pr.u[k],v=U[k];if(v===undefined)continue;
+  switch(e.t){
+   case gl.SAMPLER_2D:gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,v);gl.uniform1i(e.l,unit++);break;
+   case gl.FLOAT:typeof v==='number'?gl.uniform1f(e.l,v):gl.uniform1fv(e.l,v);break;
+   case gl.FLOAT_VEC2:gl.uniform2fv(e.l,v);break;
+   case gl.FLOAT_VEC3:gl.uniform3fv(e.l,v);break;
+   case gl.FLOAT_VEC4:gl.uniform4fv(e.l,v);break;
+   case gl.INT:gl.uniform1i(e.l,v);break;
+   case gl.INT_VEC4:gl.uniform4iv(e.l,v);break;
+   case gl.FLOAT_MAT4:gl.uniformMatrix4fv(e.l,false,v);break;
+  }}}
+function mkTex(w,h,data,half){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+ gl.texImage2D(gl.TEXTURE_2D,0,half?gl.RGBA16F:gl.RGBA32F,w,h,0,gl.RGBA,gl.FLOAT,data||null);
+ const f=half?gl.LINEAR:gl.NEAREST;
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,f);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,f);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);return t;}
+let fbCache=new Map();
+function fbo(ts){const key=ts.map(t=>t.__id).join(',');let f=fbCache.get(key);
+ if(!f){f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);
+  ts.forEach((t,i)=>gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0+i,gl.TEXTURE_2D,t,0));
+  gl.drawBuffers(ts.map((_,i)=>gl.COLOR_ATTACHMENT0+i));fbCache.set(key,f);}
+ return f;}
+let tid=1;const T=(w,h,d,half)=>{const t=mkTex(w,h,d,half);t.__id=tid++;return t;};
+
+const P_FLUX=prog(VQ,FS_FLUX),P_WATER=prog(VQ,FS_WATER),P_ERODE=prog(VQ,FS_ERODE),P_THERM=prog(VQ,FS_THERM),
+ P_BRUSH=prog(VQ,FS_BRUSH),P_DER=prog(VQ,FS_DERIV),P_TER=prog(VS_TER,FS_TER),P_WAT=prog(VS_WAT,FS_WAT),
+ P_SK=prog(VS_SKIRT,FS_SKIRT),P_VEG=prog(VS_VEG,FS_VEG),P_PT=prog(VS_PT,FS_PT),P_PICK=prog(VS_PICK,FS_PICK);
+const emptyVAO=gl.createVertexArray();
+
+/* ---------------- noise for terrain generation ---------------- */
+function rng(seed){let s=(seed>>>0)||1;return()=>{s^=s<<13;s^=s>>>17;s^=s<<5;return(s>>>0)/4294967296;};}
+function mkNoise(seed){const r=rng(seed);const perm=new Uint8Array(512),gx=new Float32Array(256),gy=new Float32Array(256);
+ const p=[...Array(256).keys()];for(let i=255;i>0;i--){const j=Math.floor(r()*(i+1));[p[i],p[j]]=[p[j],p[i]];}
+ for(let i=0;i<512;i++)perm[i]=p[i&255];for(let i=0;i<256;i++){const a=r()*Math.PI*2;gx[i]=Math.cos(a);gy[i]=Math.sin(a);}
+ const fade=t=>t*t*t*(t*(t*6-15)+10);
+ const n=(x,y)=>{const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,X=xi&255,Y=yi&255;
+  const g=(i,j,dx,dy)=>{const h=perm[perm[X+i]+Y+j];return gx[h]*dx+gy[h]*dy;};
+  const u=fade(xf),v=fade(yf);
+  const a=g(0,0,xf,yf)+(g(1,0,xf-1,yf)-g(0,0,xf,yf))*u,b=g(0,1,xf,yf-1)+(g(1,1,xf-1,yf-1)-g(0,1,xf,yf-1))*u;
+  return(a+(b-a)*v)*1.4;};
+ n.fbm=(x,y,o=5)=>{let s=0,a=1,f=1,t=0;for(let i=0;i<o;i++){s+=a*n(x*f+i*17.3,y*f-i*9.1);t+=a;a*=.5;f*=2.03;}return s/t;};
+ return n;}
+const sm=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);};
+
+/* ---------------- scenarios ---------------- */
+const SEA=10;
+const SCEN={
+ delta:{name:'River delta coast',edges:[0,0,2,0],tide:.4,wave:.25,
+  height(u,v,nz,ph){
+   const coast=.6+.06*nz.fbm(u*2.2,3.1,3)+.025*Math.sin(u*9+ph);
+   const dv=v-coast;let h;
+   if(dv<0){const l=-dv;h=10.7+13*Math.pow(l,1.05)+5*nz.fbm(u*3,v*3,5)*Math.min(1,l*5);
+    const rg=1-Math.abs(nz(u*4.3+5,v*4.3));h+=10*rg*rg*sm(.3,0,v)*sm(.15,.5,Math.abs(u-.45));}
+   else h=10.7-9*(1-Math.exp(-dv*6))+.5*Math.sin(dv*70+nz(u*6,v*2)*4)*Math.exp(-dv*9)+.8*nz.fbm(u*5,v*5,3);
+   const xc=.42+.1*Math.sin(v*6.5+ph)+.05*nz(v*3,7.7);
+   const dist=Math.abs(u-xc)*this.N;
+   if(v<coast+.04){const bed=15.5-5.6*Math.min(1,v/coast);h=Math.min(h,bed+.035*dist*dist);}
+   return h;},
+  sources(nz,ph,N){return[{x:(.42+.1*Math.sin(ph)+.05*nz(0,7.7))*N,y:3,r:5,rate:34}];}},
+ valley:{name:'Mountain river',edges:[0,1,0,0],tide:0,wave:0,
+  height(u,v,nz,ph){
+   const yc=.5+.16*Math.sin(u*5+ph)+.05*nz(u*3,2.2);const dist=Math.abs(v-yc);
+   let h=12.5+4*(1-u)+28*sm(.035,.42,dist)*(.65+.35*nz.fbm(u*2,v*2,3))+2.5*nz.fbm(u*6,v*6,4)*sm(.02,.15,dist);
+   const rg=1-Math.abs(nz(u*5,v*5+3));h+=7*rg*rg*sm(.1,.35,dist);
+   return h;},
+  cover(u,v,h,nz){return .2+.5*sm(.3,-.3,nz(u*8,v*8))+6*sm(.6,0,(h-12.5-4*(1-u))/5);},
+  sources(nz,ph,N){return[{x:3,y:(.5+.16*Math.sin(ph)+.05*nz(0,2.2))*N,r:5,rate:30}];}},
+ lagoon:{name:'Barrier island lagoon',edges:[0,0,2,0],tide:1,wave:.3,
+  height(u,v,nz,ph){
+   const vm=.33+.06*nz.fbm(u*2,1.3,3);let h;
+   if(v<vm)h=10.9+16*Math.pow(vm-v,.9)+4*nz.fbm(u*3,v*3,5)*sm(0,.1,vm-v);
+   else h=9.1+.7*nz.fbm(u*6,v*6,3)+1.4*sm(.04,0,v-vm);
+   const vb=.68+.03*Math.sin(u*4+ph),bw=.04;const bd=(v-vb)/bw;
+   const inlet=sm(.03,.0,Math.abs(u-.56-.04*Math.sin(ph)));
+   if(Math.abs(bd)<1.6){const dune=Math.exp(-bd*bd*1.6)*(3.6+1.6*nz.fbm(u*9,v*9,3))*(1-inlet);h=Math.max(h,9.4+dune);}
+   if(v>vb+.03)h=Math.min(h,10.2-8*(1-Math.exp(-(v-vb-.03)*7))+.5*nz.fbm(u*5,v*5,3));
+   h-=inlet*sm(vb+.08,vb-.08,v)*sm(vm,vm+.15,v)*3.2;
+   return h;},
+  sources(nz,ph,N){return[{x:.22*N,y:3,r:4,rate:12}];}},
+ flats:{name:'Open sand flats',edges:[0,0,2,0],tide:.5,wave:.3,
+  height(u,v,nz){return v<.72?11.2+.35*nz.fbm(u*6,v*6,4)+1.5*sm(.3,0,v):11.2-5.5*sm(.72,1,v)+.3*nz.fbm(u*6,v*6,3);},
+  cover(){return 4;},sources(){return[];},noVeg:true}
+};
+
+let N=384,seed=Math.floor(Math.random()*1e6),scenKey='delta';
+let tex={},cur={},cpu=null,sources=[],simT=0;
+const ED=['North','East','South','West'],EM=['Wall','Open','Sea'];
+let edges=[0,0,2,0];
+
+function generate(){
+ const sc=SCEN[scenKey];sc.N=N;
+ const nz=mkNoise(seed),nc=mkNoise(seed+101),ng=mkNoise(seed+202),ns=mkNoise(seed+303),nr=mkNoise(seed+404),nv=mkNoise(seed+505);
+ const ph=(seed%1000)/1000*6.28;
+ const H=new Float32Array(N*N);
+ for(let j=0;j<N;j++)for(let i=0;i<N;i++)H[j*N+i]=Math.max(.5,sc.height.call(sc,i/N,j/N,nz,ph));
+ const L1=new Float32Array(N*N*4),L2=new Float32Array(N*N*4),W=new Float32Array(N*N*4);
+ for(let j=0;j<N;j++)for(let i=0;i<N;i++){
+  const k=j*N+i,u=i/N,v=j/N,h=H[k];
+  let cover=sc.cover?sc.cover(u,v,h,nz):3+5*(.5+.5*nz.fbm(u*3+9,v*3,3));
+  const sl=(i>0&&j>0&&i<N-1&&j<N-1)?Math.hypot(H[k+1]-H[k-1],H[k+N]-H[k-N])*.5:0;
+  cover*=1-.92*sm(.16,.45,sl+.12*nr(u*9,v*9));
+  cover*=1-.8*sm(19,27,h);
+  if(nr.fbm(u*4,v*4,4)>.32)cover*=.15;
+  cover=Math.max(.05,Math.min(cover,h-.3));
+  const rem=cover,rock=h-rem;
+  let fc=.45*sm(.15,.45,nc.fbm(u*3.5,v*3.5,4)),fg=.08+.35*sm(.05,.45,ng.fbm(u*4,v*4,4))+.45*sm(15,21,h),fs=.45*sm(0,.35,ns.fbm(u*5,v*5,3))*sm(10.8,9,h);
+  const t=fc+fg+fs;if(t>.9){fc*=.9/t;fg*=.9/t;fs*=.9/t;}
+  L1[k*4]=rock;L1[k*4+1]=rem*fc;L1[k*4+2]=rem*fg;L1[k*4+3]=rem*(1-fc-fg-fs);L2[k*4]=rem*fs;
+ }
+ // vegetation
+ if(!sc.noVeg)for(let j=1;j<N-1;j++)for(let i=1;i<N-1;i++){
+  const k=j*N+i,h=H[k];const sl=Math.hypot(H[k+1]-H[k-1],H[k+N]-H[k-N])*.5;
+  const n=nv.fbm(i/N*5,j/N*5,4);
+  L2[k*4+1]=sm(SEA+.8,SEA+2.5,h)*sm(.9,.4,sl)*sm(.02,.35,n);
+ }
+ // flood ocean from sea edges
+ const q=[],seen=new Uint8Array(N*N);
+ const push=(i,j)=>{const k=j*N+i;if(!seen[k]&&H[k]<SEA){seen[k]=1;q.push(k);}};
+ for(let t=0;t<N;t++){if(edges[0]==2)push(t,0);if(edges[2]==2)push(t,N-1);if(edges[3]==2)push(0,t);if(edges[1]==2)push(N-1,t);}
+ while(q.length){const k=q.pop(),i=k%N,j=(k/N)|0;W[k*4]=SEA-H[k];if(i>0)push(i-1,j);if(i<N-1)push(i+1,j);if(j>0)push(i,j-1);if(j<N-1)push(i,j+1);}
+ for(let k=0;k<N*N;k++)if(W[k*4]>0)L2[k*4+1]=0,L2[k*4+2]=1;
+ sources=sc.sources(nz,ph,N).map(s=>({...s}));
+ // textures
+ for(const k in tex)for(const t of[].concat(tex[k]))gl.deleteTexture(t);
+ for(const f of fbCache.values())gl.deleteFramebuffer(f);fbCache.clear();undoStack.length=0;
+ const z=new Float32Array(N*N*4);
+ tex={L1:[T(N,N,L1),T(N,N)],L2:[T(N,N,L2),T(N,N)],W:[T(N,N,W),T(N,N)],F:[T(N,N,z),T(N,N)],S:[T(N,N,z),T(N,N)],D:T(N,N,null,true)};
+ cur={L1:0,L2:0,W:0,F:0,S:0};
+ simT=0;cpu=null;buildMeshes();derive();readback();
+ P.tide=sc.tide;P.wave=sc.wave;syncSliders();renderEdges();renderSrc();
+ cam.zoom=N*.6;cam.tx=N*.05;cam.tz=-N*.07;
+}
+const C=k=>tex[k][cur[k]],X=k=>tex[k][1-cur[k]],SW=k=>{cur[k]=1-cur[k];};
+
+/* ---------------- meshes ---------------- */
+let grid=null,skirt=null,shrubs=null,trees=null;
+function buildMeshes(){
+ for(const m of[grid,skirt,shrubs,trees])if(m)gl.deleteVertexArray(m.vao);
+ // grid
+ const v=new Float32Array(N*N*2);for(let j=0;j<N;j++)for(let i=0;i<N;i++){v[(j*N+i)*2]=i;v[(j*N+i)*2+1]=j;}
+ const id=new Uint32Array((N-1)*(N-1)*6);let c=0;
+ for(let j=0;j<N-1;j++)for(let i=0;i<N-1;i++){const a=j*N+i,b=a+1,d=a+N,e=d+1;id[c++]=a;id[c++]=d;id[c++]=b;id[c++]=b;id[c++]=d;id[c++]=e;}
+ grid={vao:gl.createVertexArray(),n:id.length};gl.bindVertexArray(grid.vao);
+ buf(v,0,2);const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,id,gl.STATIC_DRAW);
+ // skirt (4 edges)
+ const sv=[],si=[];let base=0;
+ const edge=(fn,nx,nz)=>{for(let t=0;t<N;t++){const[i,j]=fn(t);sv.push(i,j,0,nx,nz,i,j,1,nx,nz);}
+  for(let t=0;t<N-1;t++){const a=base+t*2;si.push(a,a+1,a+2,a+2,a+1,a+3);}base+=N*2;};
+ edge(t=>[t,0],0,-1);edge(t=>[t,N-1],0,1);edge(t=>[0,t],-1,0);edge(t=>[N-1,t],1,0);
+ skirt={vao:gl.createVertexArray(),n:si.length};gl.bindVertexArray(skirt.vao);
+ const sb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,sb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(sv),gl.STATIC_DRAW);
+ gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,20,0);
+ gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,1,gl.FLOAT,false,20,8);
+ gl.enableVertexAttribArray(2);gl.vertexAttribPointer(2,2,gl.FLOAT,false,20,12);
+ const sib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,sib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(si),gl.STATIC_DRAW);
+ // vegetation
+ shrubs=vegMesh(shrubGeo(),3,11);trees=vegMesh(treeGeo(),4,23);
+ gl.bindVertexArray(null);
+}
+function buf(data,loc,size){const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,0,0);return b;}
+function flat(tris){const o=[];for(let i=0;i<tris.length;i+=9){const a=tris.slice(i,i+3),b=tris.slice(i+3,i+6),c=tris.slice(i+6,i+9);
+ const u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+ const l=Math.hypot(...n)||1;n=n.map(x=>x/l);if(n[1]<-.2&&false)n=n.map(x=>-x);for(const p of[a,b,c])o.push(...p,...n);}return new Float32Array(o);}
+function shrubGeo(){const t=(1+Math.sqrt(5))/2;const V=[[-1,t,0],[1,t,0],[-1,-t,0],[1,-t,0],[0,-1,t],[0,1,t],[0,-1,-t],[0,1,-t],[t,0,-1],[t,0,1],[-t,0,-1],[-t,0,1]].map(p=>{const l=Math.hypot(...p);return[p[0]/l,p[1]/l*.78+.55,p[2]/l];});
+ const Fc=[[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]];
+ const tr=[];for(const f of Fc)for(const i of f)tr.push(...V[i]);return flat(tr);}
+function treeGeo(){const tr=[],S=7;const cone=(y0,r,y1)=>{for(let i=0;i<S;i++){const a=i/S*Math.PI*2,b=(i+1)/S*Math.PI*2;
+  tr.push(Math.cos(a)*r,y0,Math.sin(a)*r, 0,y1,0, Math.cos(b)*r,y0,Math.sin(b)*r);
+  tr.push(Math.cos(b)*r,y0,Math.sin(b)*r, 0,y0,0, Math.cos(a)*r,y0,Math.sin(a)*r);}};
+ cone(.5,1.05,3.1);cone(1.8,.78,4.3);return flat(tr);}
+function vegMesh(geo,step,salt){
+ const r=rng(seed*7+salt);const inst=[];
+ for(let j=1;j<N-1;j+=step)for(let i=1;i<N-1;i+=step)inst.push(i+r()*step*.9,j+r()*step*.9,r(),r());
+ const vao=gl.createVertexArray();gl.bindVertexArray(vao);
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,geo,gl.STATIC_DRAW);
+ gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,24,0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.FLOAT,false,24,12);
+ const ib=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,ib);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(inst),gl.STATIC_DRAW);
+ gl.enableVertexAttribArray(2);gl.vertexAttribPointer(2,4,gl.FLOAT,false,0,0);gl.vertexAttribDivisor(2,1);
+ return{vao,n:geo.length/6,count:inst.length/4};}
+
+/* particles */
+const MAXP=6000;const pp=new Float32Array(MAXP*4),pv=new Float32Array(MAXP*3);let np=0;
+const pvao=gl.createVertexArray();gl.bindVertexArray(pvao);const pbuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,pbuf);
+gl.bufferData(gl.ARRAY_BUFFER,pp.byteLength,gl.DYNAMIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,4,gl.FLOAT,false,0,0);gl.bindVertexArray(null);
+
+/* ---------------- parameters & sim ---------------- */
+const P={speed:4,sea:SEA,tide:.4,wave:.25,rain:0,ero:1,grow:1,size:9,str:.5};
+const DT=.06,TIDE_PERIOD=600;
+let paused=false;
+function U(extra){return Object.assign({N,uT:simT,uSea:P.sea,uTide:P.tide*Math.sin(simT/TIDE_PERIOD*Math.PI*2),uWave:P.wave,uDt:DT,uEdge:edges,
+ uL1:C('L1'),uL2:C('L2'),uW:C('W'),uF:C('F'),uS:C('S'),uD:tex.D},extra||{});}
+function srcU(){const a=new Float32Array(32);sources.slice(0,8).forEach((s,i)=>a.set([s.x,s.y,s.r,s.rate],i*4));return a;}
+function run(pr,outs,unis){gl.bindFramebuffer(gl.FRAMEBUFFER,fbo(outs));gl.viewport(0,0,N,N);use(pr,unis);gl.bindVertexArray(emptyVAO);gl.drawArrays(gl.TRIANGLES,0,3);}
+function step(){
+ const su=srcU();
+ run(P_FLUX,[X('F')],U());SW('F');
+ run(P_WATER,[X('W'),X('S')],U({uRain:P.rain*.0015,uEvap:.00004,uSrc:su,uNSrc:Math.min(8,sources.length)}));SW('W');SW('S');
+ run(P_ERODE,[X('L1'),X('L2'),X('S')],U({uKc:.022,uEro:P.ero,uGrow:P.grow}));SW('L1');SW('L2');SW('S');
+ run(P_THERM,[X('L1'),X('L2')],U({uK:.5}));SW('L1');SW('L2');
+ simT+=DT;
+}
+function derive(){run(P_DER,[tex.D],U({uD:null}));}
+function brush(mode,amt,mat){
+ run(P_BRUSH,[X('L1'),X('L2'),X('W')],U({uB:[bpos[0],bpos[1],P.size,amt],uMode:mode,uMat:mat}));SW('L1');SW('L2');SW('W');
+}
+function readback(){gl.bindFramebuffer(gl.FRAMEBUFFER,fbo([tex.D]));if(!cpu||cpu.length!==N*N*4)cpu=new Float32Array(N*N*4);gl.readPixels(0,0,N,N,gl.RGBA,gl.FLOAT,cpu);}
+const px=new Float32Array(4);
+function cell(t,i,j){gl.bindFramebuffer(gl.FRAMEBUFFER,fbo([t]));gl.readPixels(i,j,1,1,gl.RGBA,gl.FLOAT,px);return[...px];}
+
+/* undo */
+const undoStack=[];
+function snapshot(){const s={};for(const k of['L1','L2','W','S']){const t=T(N,N);copy(C(k),t);s[k]=t;}s.src=sources.map(o=>({...o}));undoStack.push(s);
+ if(undoStack.length>6){const o=undoStack.shift();for(const k of['L1','L2','W','S'])gl.deleteTexture(o[k]);}}
+function copy(a,b){gl.bindFramebuffer(gl.READ_FRAMEBUFFER,fbo([a]));gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,fbo([b]));gl.blitFramebuffer(0,0,N,N,0,0,N,N,gl.COLOR_BUFFER_BIT,gl.NEAREST);gl.bindFramebuffer(gl.FRAMEBUFFER,null);}
+function undo(){const s=undoStack.pop();if(!s)return;for(const k of['L1','L2','W','S']){copy(s[k],C(k));gl.deleteTexture(s[k]);}
+ const z=new Float32Array(N*N*4);for(const t of tex.F){gl.bindTexture(gl.TEXTURE_2D,t);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,N,N,gl.RGBA,gl.FLOAT,z);}
+ sources=s.src;renderSrc();}
+
+/* ---------------- camera ---------------- */
+const cam={yaw:.62,pitch:.6,zoom:180,tx:0,tz:0,ty:20};
+let VP=null,viewDir=[0,0,0];
+function mats(){
+ const W=cv.width,Hh=cv.height,a=W/Hh,cp=Math.cos(cam.pitch);
+ const d=[cp*Math.sin(cam.yaw),Math.sin(cam.pitch),cp*Math.cos(cam.yaw)];viewDir=d;
+ const t=[cam.tx,cam.ty,cam.tz],e=[t[0]+d[0]*800,t[1]+d[1]*800,t[2]+d[2]*800];
+ const f=[-d[0],-d[1],-d[2]];let r=[f[1]*0-f[2]*1,f[2]*0-f[0]*0,f[0]*1-f[1]*0];r=[-f[2],0,f[0]];const rl=Math.hypot(...r);r=r.map(x=>x/rl);
+ const u=[r[1]*f[2]-r[2]*f[1],r[2]*f[0]-r[0]*f[2],r[0]*f[1]-r[1]*f[0]];
+ const V=[r[0],u[0],-f[0],0,r[1],u[1],-f[1],0,r[2],u[2],-f[2],0,-dot(r,e),-dot(u,e),dot(f,e),1];
+ const z=cam.zoom,n=1,fa=2000;
+ const Pm=[1/(z*a),0,0,0,0,1/z,0,0,0,0,-2/(fa-n),0,0,0,-(fa+n)/(fa-n),1];
+ VP=mul(Pm,V);return{r,u};}
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function mul(a,b){const o=new Float32Array(16);for(let i=0;i<4;i++)for(let j=0;j<4;j++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+j]*b[i*4+k];o[i*4+j]=s;}return o;}
+const sun=(()=>{const v=[-.55,.62,.42];const l=Math.hypot(...v);return v.map(x=>x/l);})();
+
+/* picking */
+const pickTex=T(1,1),pickDepth=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,pickDepth);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,1,1);
+const pickFB=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,pickFB);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,pickTex,0);gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,pickDepth);
+function pick(mx,my){
+ const W=cv.width,Hh=cv.height,nx=mx/W*2-1,ny=1-my/Hh*2;
+ const M=new Float32Array([W,0,0,0,0,Hh,0,0,0,0,1,0,-nx*W,-ny*Hh,0,1]);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,pickFB);gl.viewport(0,0,1,1);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ gl.enable(gl.DEPTH_TEST);use(P_PICK,{N,uD:tex.D,uVP:mul(M,VP)});gl.bindVertexArray(grid.vao);gl.drawElements(gl.TRIANGLES,grid.n,gl.UNSIGNED_INT,0);
+ gl.readPixels(0,0,1,1,gl.RGBA,gl.FLOAT,px);return px[3]>0?[px[0],px[1],px[2]]:null;}
+
+/* ---------------- render ---------------- */
+function render(){
+ const dpr=Math.min(devicePixelRatio||1,2),w=Math.round(cv.clientWidth*dpr),h=Math.round(cv.clientHeight*dpr);
+ if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
+ mats();
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);
+ gl.clearColor(.094,.075,.059,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.disable(gl.BLEND);
+ const ru=U({uVP:VP,uSun:sun,uView:viewDir,uBrush:showBrush?[bpos[0]-N/2,bpos[1]-N/2,P.size,0]:[0,0,0,0],uSrc:srcU(),uNSrc:Math.min(8,sources.length),uT:performance.now()/1000});
+ use(P_TER,ru);gl.bindVertexArray(grid.vao);gl.drawElements(gl.TRIANGLES,grid.n,gl.UNSIGNED_INT,0);
+ use(P_SK,Object.assign({},ru,{uMode:0}));gl.bindVertexArray(skirt.vao);gl.drawElements(gl.TRIANGLES,skirt.n,gl.UNSIGNED_INT,0);
+ for(const[m,k]of[[shrubs,0],[trees,1]]){use(P_VEG,Object.assign({},ru,{uKind:k}));gl.bindVertexArray(m.vao);gl.drawArraysInstanced(gl.TRIANGLES,0,m.n,m.count);}
+ gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+ use(P_WAT,ru);gl.bindVertexArray(grid.vao);gl.drawElements(gl.TRIANGLES,grid.n,gl.UNSIGNED_INT,0);
+ use(P_SK,Object.assign({},ru,{uMode:1}));gl.bindVertexArray(skirt.vao);gl.drawElements(gl.TRIANGLES,skirt.n,gl.UNSIGNED_INT,0);
+ if(np){gl.bindBuffer(gl.ARRAY_BUFFER,pbuf);gl.bufferSubData(gl.ARRAY_BUFFER,0,pp,0,np*4);
+  use(P_PT,{uVP:VP,uPx:Math.max(2,3*dpr*N*.47/cam.zoom)});gl.bindVertexArray(pvao);gl.drawArrays(gl.POINTS,0,np);}
+ gl.depthMask(true);gl.disable(gl.BLEND);gl.bindVertexArray(null);
+}
+
+/* particles: spray at springs, rain */
+function gh(x,z){if(!cpu)return SEA;const i=Math.max(0,Math.min(N-1,Math.round(x+N/2))),j=Math.max(0,Math.min(N-1,Math.round(z+N/2)));return cpu[(j*N+i)*4+1]*2;}
+function particles(dt){
+ const add=(x,y,z,vx,vy,vz,a)=>{if(np>=MAXP)return;pp.set([x,y,z,a],np*4);pv.set([vx,vy,vz],np*3);np++;};
+ if(!paused){for(const s of sources){if(s.rate<=0)continue;const n=Math.min(30,s.rate*.5*P.speed/4);
+  for(let i=0;i<n;i++){const a=Math.random()*6.28,r=Math.random()*s.r*.6,x=s.x-N/2+Math.cos(a)*r,z=s.y-N/2+Math.sin(a)*r;
+   add(x,gh(x,z)+.1,z,Math.cos(a)*1.5*Math.random(),2+Math.random()*3.5,Math.sin(a)*1.5*Math.random(),.6);}}
+  const rn=P.rain*120;for(let i=0;i<rn;i++){const x=cam.tx+(Math.random()-.5)*cam.zoom*2.4,z=cam.tz+(Math.random()-.5)*cam.zoom*2.4;
+   if(Math.abs(x)<N/2&&Math.abs(z)<N/2)add(x,gh(x,z)+18+Math.random()*25,z,.6,-28,.3,1.45);}}
+ for(let i=0;i<np;i++){const o=i*4,v=i*3;pv[v+1]-=9.8*dt*(pp[o+3]>1?0:1);pp[o]+=pv[v]*dt;pp[o+1]+=pv[v+1]*dt;pp[o+2]+=pv[v+2]*dt;
+  if(pp[o+3]<1)pp[o+3]-=dt*.5;
+  if(pp[o+1]<gh(pp[o],pp[o+2])||(pp[o+3]<1&&pp[o+3]<=0)){np--;pp.copyWithin(o,np*4,np*4+4);pv.copyWithin(v,np*3,np*3+3);i--;}}
+}
+
+/* ---------------- UI ---------------- */
+const ICON={raise:'<path d="M12 19V5M6 11l6-6 6 6"/><path d="M4 21h16"/>',lower:'<path d="M12 5v14M6 13l6 6 6-6"/><path d="M4 3h16"/>',
+ smooth:'<path d="M3 15c3-6 6 2 9-3s6-3 9 1"/>',paint:'<path d="M14 4l6 6-9 9H5v-6z"/><path d="M12 6l6 6"/>',
+ water:'<path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/>',dry:'<path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/><path d="M4 4l16 16"/>',
+ source:'<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',drain:'<circle cx="12" cy="12" r="8"/><path d="M12 7c-3 2-3 8 0 10M12 7c3 2 3 8 0 10"/>',
+ plant:'<path d="M12 21v-8"/><path d="M12 13c-5 0-7-4-7-8 4 0 7 3 7 8zM12 13c4 0 7-3 7-7-4 0-7 3-7 7z"/>',clear:'<path d="M12 21v-8"/><path d="M12 13c-5 0-7-4-7-8 4 0 7 3 7 8z"/><path d="M4 20L20 4"/>',
+ pan:'<path d="M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3"/>'};
+const TOOLS=[['raise','1','Raise'],['lower','2','Dig'],['smooth','3','Smooth'],['paint','4','Paint'],['water','5','Pour water'],['dry','6','Soak up'],['source','7','Spring'],['drain','8','Drain'],['plant','9','Plant'],['clear','0','Clear plants'],['pan','M','Move view']];
+const MATS=[['Rock','#80776f'],['Clay','#a86b4e'],['Gravel','#8d877c'],['Sand','#e8cf9b'],['Silt','#8f7d63']];
+let tool='raise',mat=3;
+$('#tools').innerHTML=TOOLS.map(([id,k,n])=>`<button data-t="${id}" aria-pressed="${id===tool}" title="${n} (${k})"><svg viewBox="0 0 24 24">${ICON[id]}</svg><span>${n}</span><kbd>${k}</kbd></button>`).join('');
+$('#mats').innerHTML=MATS.map(([n,c],i)=>`<button data-m="${i}" aria-pressed="${i===mat}"><i style="background:${c}"></i>${n}</button>`).join('');
+function setTool(t){tool=t;document.querySelectorAll('#tools button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));
+ $('#mats').style.display=(t==='raise'||t==='paint')?'flex':'none';}
+$('#tools').onclick=e=>{const b=e.target.closest('button');if(b)setTool(b.dataset.t);};
+$('#mats').onclick=e=>{const b=e.target.closest('button');if(!b)return;mat=+b.dataset.m;document.querySelectorAll('#mats button').forEach(x=>x.setAttribute('aria-pressed',x===b));};
+const bs=$('#bsize'),bt=$('#bstr');
+const syncBrush=()=>{P.size=+bs.value;P.str=+bt.value;$('#bsv').textContent=P.size+' m';$('#bstv').textContent=Math.round(P.str*100)+'%';};
+bs.oninput=bt.oninput=syncBrush;syncBrush();
+
+const SL=[['speed','Simulation speed',1,12,1,v=>v+'×'],['sea','Sea level',6,14,.1,v=>(v-SEA>=0?'+':'')+(v-SEA).toFixed(1)+' m'],['tide','Tide range',0,2.5,.1,v=>'±'+v.toFixed(1)+' m'],
+ ['wave','Wave height',0,.8,.01,v=>v.toFixed(2)+' m'],['rain','Rain',0,1,.01,v=>v?Math.round(v*100)+'%':'Off'],['ero','Erosion rate',0,4,.1,v=>v.toFixed(1)+'×'],['grow','Plant growth',0,4,.1,v=>v?v.toFixed(1)+'×':'Off']];
+$('#sliders').innerHTML=SL.map(([k,n,a,b,s])=>`<label class="sl"><span>${n}</span><span id="v_${k}"></span><input type="range" id="s_${k}" min="${a}" max="${b}" step="${s}"></label>`).join('');
+function syncSliders(){for(const[k,,,,,f]of SL){$('#s_'+k).value=P[k];$('#v_'+k).textContent=f(P[k]);}}
+for(const[k,,,,,f]of SL)$('#s_'+k).oninput=e=>{P[k]=+e.target.value;$('#v_'+k).textContent=f(P[k]);};
+function renderEdges(){const b=i=>`<button data-e="${i}" data-m="${edges[i]}"><b>${ED[i]}</b>${EM[edges[i]]}</button>`;
+ $('#edges').innerHTML=`<span></span>${b(0)}<span></span>${b(3)}<span class="mid">Map</span>${b(1)}<span></span>${b(2)}<span></span>`;}
+$('#edges').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.e;edges[i]=(edges[i]+1)%3;renderEdges();};
+function renderSrc(){const s=sources.filter(x=>x.rate>0).length,d=sources.length-s;$('#srcs').textContent=`${s} spring${s===1?'':'s'}, ${d} drain${d===1?'':'s'}`;}
+$('#clrsrc').onclick=()=>{snapshot();sources=[];renderSrc();};
+$('#scen').innerHTML=Object.entries(SCEN).map(([k,s])=>`<option value="${k}">${s.name}</option>`).join('');
+$('#scen').onchange=e=>{scenKey=e.target.value;edges=[...SCEN[scenKey].edges];generate();};
+$('#res').onchange=e=>{N=+e.target.value;generate();};
+$('#regen').onclick=()=>{seed=Math.floor(Math.random()*1e6);generate();};
+const setPause=v=>{paused=v;$('#play').textContent=v?'Play':'Pause';};
+$('#play').onclick=()=>setPause(!paused);
+$('#undo').onclick=undo;
+$('#helpbtn').onclick=()=>{$('#help').hidden=false;};
+$('#helpok').onclick=()=>{$('#help').hidden=true;try{localStorage.setItem('erosion-help','1');}catch(e){}cv.focus();};
+try{if(localStorage.getItem('erosion-help'))$('#help').hidden=true;}catch(e){}
+$('#hidebtn').onclick=()=>{const w=$('#world');w.classList.toggle('min');$('#hidebtn').textContent=w.classList.contains('min')?'Show':'Hide';};
+
+/* input */
+let mouse=null,bpos=[0,0],showBrush=false,drag=null,painting=false;const ptrs=new Map();
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('pointerdown',e=>{cv.focus();cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ mouse=[e.clientX,e.clientY];
+ if(ptrs.size===2){painting=false;drag={type:'pinch'};return;}
+ if(e.button===2)drag={type:'rot',x:e.clientX,y:e.clientY};
+ else if(e.button===1||tool==='pan')drag={type:'pan',x:e.clientX,y:e.clientY};
+ else if(tool==='source'||tool==='drain'){const p=pickAt(e.clientX,e.clientY);if(p)toggleSource(p);}
+ else{painting=true;snapshot();}});
+cv.addEventListener('pointermove',e=>{const prev=ptrs.get(e.pointerId);
+ if(prev&&drag&&drag.type==='pinch'&&ptrs.size===2){const ps=[...ptrs.values()];const d0=Math.hypot(ps[0].x-ps[1].x,ps[0].y-ps[1].y);
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});const qs=[...ptrs.values()];const d1=Math.hypot(qs[0].x-qs[1].x,qs[0].y-qs[1].y);
+  cam.zoom=Math.max(20,Math.min(N*.8,cam.zoom*d0/Math.max(d1,1)));panBy((e.clientX-prev.x)/2,(e.clientY-prev.y)/2);return;}
+ if(prev)ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ mouse=[e.clientX,e.clientY];
+ if(drag&&drag.type==='rot'){cam.yaw-=(e.clientX-drag.x)*.006;cam.pitch=Math.max(.3,Math.min(1.35,cam.pitch+(e.clientY-drag.y)*.004));drag.x=e.clientX;drag.y=e.clientY;}
+ else if(drag&&drag.type==='pan'){panBy(e.clientX-drag.x,e.clientY-drag.y);drag.x=e.clientX;drag.y=e.clientY;}});
+const up=e=>{ptrs.delete(e.pointerId);if(ptrs.size===0){drag=null;painting=false;}};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('pointerleave',()=>{if(!ptrs.size)mouse=null;});
+cv.addEventListener('wheel',e=>{e.preventDefault();cam.zoom=Math.max(20,Math.min(N*.8,cam.zoom*Math.exp(e.deltaY*.0012)));},{passive:false});
+function panBy(dx,dy){const s=cam.zoom*2/cv.clientHeight;const cy=Math.cos(cam.yaw),sy=Math.sin(cam.yaw);
+ const rx=cy,rz=-sy,fx=-sy,fz=-cy;const k=1/Math.sin(cam.pitch);
+ cam.tx-=(dx*rx-dy*fx*k)*s;cam.tz-=(dx*rz-dy*fz*k)*s;cam.tx=Math.max(-N/2,Math.min(N/2,cam.tx));cam.tz=Math.max(-N/2,Math.min(N/2,cam.tz));}
+function pickAt(x,y){const r=cv.getBoundingClientRect(),d=cv.width/r.width;const p=pick((x-r.left)*d,(y-r.top)*d);return p&&[p[0],p[2]];}
+function toggleSource(p){snapshot();const hit=sources.findIndex(s=>Math.hypot(s.x-p[0],s.y-p[1])<Math.max(3,s.r));
+ if(hit>=0)sources.splice(hit,1);else if(sources.length<8)sources.push({x:p[0],y:p[1],r:Math.max(2.5,Math.min(9,P.size*.6)),rate:tool==='source'?P.str*60:-P.str*60});
+ else flash('Up to 8 springs and drains. Click one to remove it.');renderSrc();}
+let flashT=0;function flash(m){$('#stat').textContent=m;flashT=performance.now()+2500;}
+const keys=new Set();
+addEventListener('keydown',e=>{if(e.target.tagName==='SELECT'||e.target.tagName==='INPUT'&&e.target.type!=='range')return;
+ const k=e.key.toLowerCase();
+ if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();undo();return;}
+ const t=TOOLS.find(x=>x[1].toLowerCase()===k);if(t&&!e.ctrlKey&&!e.metaKey){setTool(t[0]);return;}
+ if(k===' '){e.preventDefault();setPause(!paused);}
+ else if(k==='q')cam.yaw+=Math.PI/4;else if(k==='e')cam.yaw-=Math.PI/4;
+ else if(k==='[')bs.value=Math.max(2,P.size-1),syncBrush();else if(k===']')bs.value=Math.min(40,P.size+1),syncBrush();
+ else if(k==='='||k==='+')cam.zoom*=.88;else if(k==='-')cam.zoom/=.88;
+ else if('wasd'.includes(k)&&k)keys.add(k);});
+addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
+
+/* inspector */
+const MN=['rock','clay','gravel','sand','silt'];
+function inspect(c){
+ if(!c){$('#ii').textContent='Move over the map';return;}
+ const i=Math.max(0,Math.min(N-1,Math.round(c[0]))),j=Math.max(0,Math.min(N-1,Math.round(c[1])));
+ const a=cell(C('L1'),i,j),b=cell(C('L2'),i,j),w=cell(C('W'),i,j),s=cell(C('S'),i,j);
+ const m=[a[0],a[1],a[2],a[3],b[0]];const top=m.map((x,k)=>[x,k]).filter(x=>x[0]>.01&&x[1]>0).reverse();
+ const cover=top.reduce((t,x)=>t+x[0],0)||1;
+ const bar=top.map(([x,k])=>`<i style="flex:${x};background:${MATS[k][1]}"></i>`).join('');
+ const sp=Math.hypot(w[1],w[2]),sed=(s[0]+s[1]+s[2]);
+ $('#ii').innerHTML=`<div class="bar">${bar||`<i style="flex:1;background:${MATS[0][1]}"></i>`}</div>`+
+  (top.length?top.slice(0,3).map(([x,k])=>`${MN[k]} ${x.toFixed(1)} m`).join(', ')+' over rock':'bare rock')+
+  `<br>${w[0]>.01?`Water <b>${w[0].toFixed(2)} m</b> deep, flowing <b>${sp.toFixed(1)} m/s</b>`+(sed>.001?`, carrying ${(sed*100).toFixed(1)} cm of sediment`:''):'Dry ground'}`+
+  (b[1]>.05?`<br>Plant cover ${Math.round(b[1]*100)}%`:'');
+}
+
+/* ---------------- loop ---------------- */
+let last=performance.now(),frame=0,fps=60;
+function loop(now){
+ const dt=Math.min(.05,(now-last)/1000);last=now;fps=fps*.95+(1/Math.max(dt,1e-3))*.05;frame++;
+ if(keys.size){const s=450*dt;panBy((keys.has('a')?s:0)-(keys.has('d')?s:0),(keys.has('w')?s:0)-(keys.has('s')?s:0));}
+ mats();
+ const bp=mouse&&!drag?pickAt(mouse[0],mouse[1]):null;
+ showBrush=!!bp&&!['pan','source','drain'].includes(tool);if(bp)bpos=bp;
+ if(painting&&bp){
+  const a=P.str*dt;
+  const M={raise:[0,a*2.2],lower:[1,a*2.2],smooth:[2,a*3],paint:[3,a*3],water:[4,a*4],dry:[5,a*4],plant:[6,a*3],clear:[7,a*4]}[tool];
+  if(M)brush(M[0],M[1],mat);
+ }
+ if(!paused)for(let i=0;i<P.speed;i++)step();
+ derive();
+ if(frame%30===0)readback();
+ if(frame%6===0)inspect(bp||(mouse?pickAt(mouse[0],mouse[1]):null));
+ particles(dt);
+ render();
+ if(frame%20===1&&now>flashT){let vol=0;if(cpu)for(let k=0;k<N*N;k++)vol+=cpu[k*4+1]-cpu[k*4];
+  const t=simT/60;$('#stat').textContent=`${paused?'Paused':'Running'} · ${t<60?t.toFixed(1)+' min':(t/60).toFixed(1)+' h'} simulated · ${Math.round(fps)} fps`;}
+ requestAnimationFrame(loop);
+}
+window.__sim={brush,toggleSource,setBpos:p=>{bpos=p},setTool,step,render,derive,get simT(){return simT},setPause,cam,P,generate,get N(){return N}};
+setTool('raise');generate();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
