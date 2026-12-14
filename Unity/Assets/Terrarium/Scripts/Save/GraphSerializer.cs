@@ -277,6 +277,12 @@ namespace Terrarium
                     if (f == null || o == null) continue;
                     try { f.SetValue(o, Fit(v, f.FieldType)); } catch { }
                 }
+                // fields added since the save was made: their initializers never ran, so give empty lists, sets
+                // and dictionaries rather than leave them null
+                if (o != null && t != null && !t.IsArray && !IsCollection(t))
+                    foreach (var f in Fields(t))
+                        if (IsCollection(f.FieldType) && f.GetValue(o) == null)
+                            try { f.SetValue(o, Activator.CreateInstance(f.FieldType)); } catch { }
             }
 
             public object Value()

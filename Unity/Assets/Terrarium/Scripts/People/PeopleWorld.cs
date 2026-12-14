@@ -35,7 +35,7 @@ namespace Terrarium
             public float kind, minPx, maxBoost;
         }
         Layer persons, huts, fires, animals, houses, granaries, mineheads, banks, palisades, stoneWalls, gates, watchtowers, stoneTowers,
-              timberBridges, stoneBridges, kilns, smithies, markets, boats, barrows, circles, shrines, temples, idols, pyres, ships, rows, platforms;
+              timberBridges, stoneBridges, kilns, smithies, markets, boats, sailships, boatyards, barrows, circles, shrines, temples, idols, pyres, ships, rows, platforms;
         readonly List<Layer> layers = new List<Layer>();
         readonly Vector4[] bridgeEnds = new Vector4[64];
 
@@ -63,6 +63,8 @@ namespace Terrarium
             smithies = MakeLayer(AgentMeshes.Smithy(), shader, 4, 6f, 6);
             markets = MakeLayer(AgentMeshes.Market(), shader, 1, 10f, 4);
             boats = MakeLayer(AgentMeshes.Boat(), shader, 1, 6f * 5f / 1.7f, 24);   // grows with the people in it
+            sailships = MakeLayer(AgentMeshes.Ship(), shader, 1, 10f, 8);
+            boatyards = MakeLayer(AgentMeshes.Boatyard(), shader, 1, 8f, 5);
             barrows = MakeLayer(AgentMeshes.Barrow(), shader, 1, 8f, 4);
             circles = MakeLayer(AgentMeshes.StoneCircle(), shader, 1, 10f, 4);
             shrines = MakeLayer(AgentMeshes.Shrine(), shader, 4, 7f, 5);
@@ -267,7 +269,7 @@ namespace Terrarium
                         var L = bl.type switch
                         {
                             BuildingType.Granary => granaries, BuildingType.MineHead => mineheads, BuildingType.Kiln => kilns,
-                            BuildingType.Smithy => smithies, BuildingType.Market => markets, _ => houses
+                            BuildingType.Smithy => smithies, BuildingType.Market => markets, BuildingType.Boatyard => boatyards, _ => houses
                         };
                         if (bl.type == BuildingType.Market) wall = Color.Lerp(new Color(.78f, .70f, .55f), tc, .25f);   // canvas, dyed a little
                         if (bl.type == BuildingType.Kiln) wall = new Color(.62f, .42f, .30f);                            // fired clay
@@ -299,7 +301,20 @@ namespace Terrarium
                         else if (p.work == Work.Fish && (p.knows & Tech.Boats) != 0 && Structures.Water(Structures.Cell(p.pos)))
                         {
                             flag = 2;
-                            boats.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, yaw + 1.5708f, 5f), b = new Vector4(.42f, .32f, .22f, 2) });
+                            int cr = Mathf.Min(2, Society.Craft(b.tribe));   // fishermen use the smaller boats
+                            boats.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, yaw + 1.5708f, Society.CraftLength(cr)), b = new Vector4(.42f, .32f, .22f, 2) });
+                        }
+                        else if (p.trip != null && p.trip.craft > 0 && Structures.Water(Structures.Cell(p.pos)))
+                        {
+                            // on a trip by water: the first of the party draws the boat, everyone sits in it
+                            flag = 2;
+                            if (p.trip.people.Count > 0 && p.trip.people[0] == p)
+                            {
+                                var dir = p.trip.b - p.trip.a; float tyaw = Mathf.Atan2(dir.x, dir.y) + (p.trip.returns && p.trip.Progress(Society.Now) > .5f ? Mathf.PI : 0);   // homeward on the way back
+                                var hull = Color.Lerp(new Color(.42f, .32f, .22f), tc, .15f);
+                                if (p.trip.craft >= 3) sailships.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, tyaw, Society.CraftLength(3)), b = new Vector4(hull.r, hull.g, hull.b, 2) });
+                                else boats.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, tyaw, Society.CraftLength(p.trip.craft)), b = new Vector4(hull.r, hull.g, hull.b, 2) });
+                            }
                         }
                         persons.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, yaw, size), b = new Vector4(c.r, c.g, c.b, flag) });
                     }

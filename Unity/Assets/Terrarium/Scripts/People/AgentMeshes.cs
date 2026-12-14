@@ -319,6 +319,37 @@ namespace Terrarium
             return b.Make("Boat");
         }
 
+        /// <summary>A sailing ship, 1 long: a planked hull with raised stem and stern, a deck, one mast and a square sail.</summary>
+        public static Mesh Ship()
+        {
+            var b = new B();
+            b.Box(new Vector3(0, .03f, 0), new Vector3(.22f, .09f, .74f), .55f);                  // hull
+            b.Box(new Vector3(0, .05f, .42f), new Vector3(.14f, .1f, .12f), .55f);                // bow
+            b.Box(new Vector3(0, .1f, .5f), new Vector3(.04f, .12f, .06f), .5f);                  // stem post
+            b.Box(new Vector3(0, .05f, -.42f), new Vector3(.15f, .1f, .12f), .55f);               // stern
+            b.Box(new Vector3(0, .1f, -.49f), new Vector3(.04f, .11f, .05f), .5f);
+            b.Box(new Vector3(0, .078f, 0), new Vector3(.19f, .012f, .7f), .75f);                 // deck
+            b.Box(new Vector3(0, .3f, .04f), new Vector3(.018f, .46f, .018f), .45f);              // mast
+            b.Box(new Vector3(0, .5f, .04f), new Vector3(.34f, .015f, .015f), .45f);              // yard
+            b.Box(new Vector3(0, .33f, .055f), new Vector3(.32f, .32f, .008f), .95f, 2);          // the sail
+            b.Box(new Vector3(.09f, .1f, -.46f), new Vector3(.012f, .04f, .14f), .5f);            // steering oar
+            return b.Make("Ship");
+        }
+
+        /// <summary>A boatyard, 1 across: a slipway into the water, a hull on its stocks, a plank stack and an open shed.</summary>
+        public static Mesh Boatyard()
+        {
+            var b = new B();
+            b.Box(new Vector3(0, .01f, .1f), new Vector3(.22f, .02f, .8f), .55f);                 // the slipway of logs
+            for (int i = 0; i < 5; i++) b.Box(new Vector3(0, .025f, -.2f + i * .14f), new Vector3(.26f, .02f, .03f), .45f);
+            b.Box(new Vector3(0, .07f, 0), new Vector3(.13f, .07f, .42f), .6f, 2);                // a new hull, pale planks
+            b.Box(new Vector3(0, .1f, .23f), new Vector3(.03f, .08f, .04f), .55f, 2);
+            b.Box(new Vector3(.3f, .04f, -.2f), new Vector3(.16f, .08f, .3f), .65f);              // planks stacked to season
+            for (int i = 0; i < 4; i++) b.Box(new Vector3(-.33f + (i % 2) * .22f, .08f, -.28f + (i / 2) * .3f), new Vector3(.025f, .16f, .025f), .45f);
+            b.Roof(new Vector3(-.22f, 0, -.13f), .28f, .38f, .16f, .26f, .6f, 0);                // the shed roof
+            return b.Make("Boatyard");
+        }
+
         /// <summary>A burial mound, 1 across: a low grassy barrow with a ring of kerb stones and a stone-lined entrance.</summary>
         public static Mesh Barrow()
         {

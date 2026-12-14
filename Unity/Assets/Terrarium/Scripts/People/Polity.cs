@@ -73,6 +73,7 @@ namespace Terrarium
                     return;   // the list changed; more next month
                 }
             foreach (var b in t.bands) { KeepWalls(b); TidyTown(b); }
+            MarketDays(t);
         }
 
         /// <summary>Townsfolk level their lanes and yards: a little smoothing in the core each month, so a

@@ -280,7 +280,7 @@ namespace Terrarium
             UpdateKnowledge();
             if (day % 365 == 200) foreach (var t in tribes) Discover(t);
             if (day % 30 == 17) foreach (var t in tribes) CultureMonth(t, day);
-            if (day % 30 == 23) foreach (var t in tribes.ToArray()) PolityMonth(t, day);
+            if (day % 30 == 23) { foreach (var t in tribes.ToArray()) PolityMonth(t, day); RoadsGrowOver(); }
             if (day % 30 == 11) Weather(day);
         }
 

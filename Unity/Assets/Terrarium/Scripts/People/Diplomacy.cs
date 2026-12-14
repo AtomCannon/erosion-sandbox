@@ -32,6 +32,7 @@ namespace Terrarium
         public Vector2 a, b;               // cells
         public float start, days;          // in days of the simulation
         public bool returns, resolved;
+        public int craft;                  // by water: the kind of boat they go in (0 on foot)
         public readonly List<Person> people = new List<Person>();
         public Action arrive;              // what happens when they get there
         public float Progress(float now) => Mathf.Clamp01((now - start) / Mathf.Max(.01f, days));
@@ -59,7 +60,11 @@ namespace Terrarium
         {
             var j = new Journey { kind = kind, tribe = from.tribe, from = from, to = to, a = a, b = b, start = Now, returns = returns, arrive = arrive };
             float km = Vector2.Distance(a, b) * TerrariumSim.CellSize / 1000f;
-            j.days = Mathf.Max(1, km / 22f * (returns ? 2 : 1) * RouteFactor(from, a, b)) + (returns ? .6f : 0);   // about 22 km a day on foot, and a night there
+            // about 22 km a day on foot, a third more on made roads; by water a boat is faster still
+            float speed = 22f * (1 + .35f * RoadShare(a, b));
+            int craft = Craft(from.tribe);
+            if (craft > 0 && kind != JourneyKind.Move && kind != JourneyKind.Settlers && WaterShare(a, b) > .25f) { j.craft = craft; speed = 22f * (craft >= 3 ? 2.6f : craft == 2 ? 1.8f : 1.3f); }
+            j.days = Mathf.Max(1, km / speed * (returns ? 2 : 1) * (j.craft > 0 ? 1 : RouteFactor(from, a, b))) + (returns ? .6f : 0);   // and a night there
             if (n > 0)
             {
                 var pick = new List<Person>();
@@ -134,9 +139,11 @@ namespace Terrarium
                     r.standing = Mathf.Clamp(r.standing, -1, 1);
 
                     // trade: friendly, open-handed peoples within a few days' walk
-                    bool canTrade = !r.war && r.standing > .12f && Mathf.Min(A.T(Trait.Trade), B.T(Trait.Trade)) > .28f && km < 20;
+                    // boats carry trade farther: plank boats and ships reach partners across the water
+                    float reach = 20 + 8 * Mathf.Max(Craft(A), Craft(B)) * Mathf.Clamp01(WaterShare(ba.camp, bb.camp) * 3);
+                    bool canTrade = !r.war && r.standing > .12f && Mathf.Min(A.T(Trait.Trade), B.T(Trait.Trade)) > .28f && km < reach;
                     if (canTrade && !r.trading) { r.trading = true; Note(r, $"The {A.name} and the {B.name} began to trade"); }
-                    else if (r.trading && (r.war || r.standing < -.05f || km > 26)) { r.trading = false; Note(r, $"Trade between the {A.name} and the {B.name} has ceased"); }
+                    else if (r.trading && (r.war || r.standing < -.05f || km > reach + 6)) { r.trading = false; Note(r, $"Trade between the {A.name} and the {B.name} has ceased"); }
                     bool market = HasMarket(ba) || HasMarket(bb);
                     if (r.trading && day - r.lastTrade > (55 - 30 * trade) / (market ? 1.6f : 1)) SendTraders(r, ba, bb, day);
 

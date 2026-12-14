@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Terrarium
 {
-    public enum BuildingType { Longhouse, Granary, MineHead, Kiln, Smithy, Market, Monument }
+    public enum BuildingType { Longhouse, Granary, MineHead, Kiln, Smithy, Market, Monument, Boatyard }
 
     public sealed class Building
     {
@@ -153,12 +153,13 @@ namespace Terrarium
         // ---------------------------------------------------------------- buildings
         Building PlaceBuilding(Band b, BuildingType type, Household h)
         {
-            int len = type == BuildingType.Longhouse ? 3 : type == BuildingType.Market ? 2 : 1;
-            bool edge = type == BuildingType.Kiln || type == BuildingType.Smithy || type == BuildingType.Monument;   // fire and smoke at the edge of the village
+            int len = type == BuildingType.Longhouse ? 3 : type == BuildingType.Market || type == BuildingType.Boatyard ? 2 : 1;
             int existing = b.buildings.Count;
             float r = 10 + 5 * Mathf.Sqrt(existing + 1);     // cells: the village grows outward
+            if (type == BuildingType.Boatyard) r = Mathf.Max(r, 60);   // down to the shore
+            if (type == BuildingType.Market) r *= 1.3f;
             Building best = null; float bs = -1e9f;
-            for (int k = 0; k < 90; k++)
+            for (int k = 0; k < (type == BuildingType.Boatyard || type == BuildingType.Market ? 160 : 90); k++)
             {
                 float a = R() * 6.283f, rr = Mathf.Sqrt(R()) * r;
                 var pos = b.camp + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * rr;
@@ -178,9 +179,8 @@ namespace Terrarium
                 // a little room between houses, but close to the neighbours
                 float nearest = 99;
                 foreach (var o in b.buildings) nearest = Mathf.Min(nearest, (o.pos - pos).magnitude);
-                float sc = -sl * 8 - (edge ? -1 : 1) * rr / r * 1.2f - st.Woods(ci) * .6f;
-                if (existing > 0) sc -= nearest < 3.2f ? 3 : Mathf.Max(0, nearest - 6) * .2f;
-                if (sc > bs) { bs = sc; best = new Building { type = type, pos = pos, yaw = yaw, home = h, lengthM = type == BuildingType.Longhouse ? 17 + R() * 5 : type == BuildingType.Market ? 18 : type == BuildingType.Smithy ? 7 : type == BuildingType.Kiln ? 5.5f : 5 }; best.cells.Clear(); best.cells.AddRange(cells); }
+                float sc = SpotScore(b, type, pos, ci, rr, r, nearest, existing);
+                if (sc > bs) { bs = sc; best = new Building { type = type, pos = pos, yaw = yaw, home = h, lengthM = type == BuildingType.Longhouse ? 17 + R() * 5 : type == BuildingType.Market ? 18 : type == BuildingType.Boatyard ? 12 : type == BuildingType.Smithy ? 7 : type == BuildingType.Kiln ? 5.5f : 5 }; best.cells.Clear(); best.cells.AddRange(cells); }
             }
             if (best == null) return null;
             foreach (int c in best.cells) reserved.Add(c);
@@ -390,6 +390,7 @@ namespace Terrarium
             if (day % 20 == 7) PlanDefence(t, b, day);
             if (day % 30 == 13) PlanBridge(t, b);
             if (day % 30 == 23) PlanWorkshops(t, b);
+            if (day % 30 == 27) { PlanRoads(t, b); PlanBoatyard(t, b); }
             if (day % 30 == 3) PlanMonument(t, b, day);
         }
 

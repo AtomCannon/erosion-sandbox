@@ -82,6 +82,7 @@ Shader "Terrarium/Agent"
                 o.nor = n;
                 float3 c = rgb * v.uv.x;
                 if (_Kind < 0.5 && v.uv.y > 0.5) c = float3(0.72, 0.52, 0.38) * (0.85 + 0.25 * frac(sizeM * 13.7));   // faces and hands
+                if (_Kind > 0.5 && _Kind < 1.5 && v.uv.y > 1.5) c = float3(0.86, 0.80, 0.66) * v.uv.x;   // sail cloth and new-cut planks
                 if (_Kind > 3.5 && _Kind < 4.5 && v.uv.y > 0.5)
                 {
                     // thatch, a little different on every roof, white under lying snow

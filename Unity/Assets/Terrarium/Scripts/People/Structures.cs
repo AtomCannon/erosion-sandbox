@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Terrarium
 {
-    public enum Ground : byte { Wild = 0, Field = 1, Pasture = 2, Floor = 4, Yard = 5 }
+    public enum Ground : byte { Wild = 0, Field = 1, Pasture = 2, Floor = 4, Yard = 5, Road = 6, Paved = 7 }
 
     /// <summary>
     /// What people have made on the land, cell by cell at full resolution: fields, pasture, building
@@ -20,6 +20,7 @@ namespace Terrarium
         public readonly byte[] kind;
         public readonly ushort[] fieldOf;
         public readonly float[] wear;   // footsteps, decaying
+        public readonly HashSet<int> worn = new HashSet<int>();   // tracks trodden hard enough to be made into road
         readonly byte[] wearShown;      // what the GPU map holds
         readonly List<Vector2Int> edits = new List<Vector2Int>();
         readonly HashSet<int> dirty = new HashSet<int>();
@@ -84,6 +85,7 @@ namespace Terrarium
                     if (wear[i] <= 0) continue;
                     wear[i] *= .985f;   // an unused track fades in a few years
                     if (wear[i] < .05f) wear[i] = 0;
+                    if (wear[i] > 32 && kind[i] == 0) worn.Add(i);
                     if (WearByte(wear[i]) != wearShown[i]) dirty.Add(i);
                 }
         }

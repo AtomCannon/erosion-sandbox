@@ -100,7 +100,8 @@ Shader "Terrarium/Terrain"
                     canopy = lerp(canopy, float3(0.88, 0.9, 0.93), smoothstep(0.001, 0.025, i.misc.w) * 0.6);
                     col = lerp(col, canopy, smoothstep(0.05, 0.6, tw) * 0.92);
                 }
-                // what people made: fields with their furrows and crops, house floors and yards, and paths
+                // what people made: fields with their furrows and crops, house floors and yards, paths and roads
+                float roadW = 0;
                 {
                     float2 cf = xz + _TN * 0.5;                                  // cells
                     float2 b0 = floor(cf - 0.5), fr = cf - 0.5 - b0;
@@ -145,6 +146,16 @@ Shader "Terrarium/Terrain"
                         col = lerp(col, _TGrass * 0.72, smoothstep(0.15, 0.38, m) * (1 - smoothstep(0.42, 0.58, m)) * 0.7);   // a grassy balk
                     }
                     col = lerp(col, float3(0.26, 0.19, 0.12) * (0.85 + 0.25 * nz), smoothstep(0.35, 0.65, wy + rag) * 0.9);   // floors and yards: trodden earth
+                    // roads: packed gravel, and in town stone setts with their joints
+                    float wg = lerp(lerp(KindW(s00, 6), KindW(s10, 6), fr.x), lerp(KindW(s01, 6), KindW(s11, 6), fr.x), fr.y);
+                    float wpv = lerp(lerp(KindW(s00, 7), KindW(s10, 7), fr.x), lerp(KindW(s01, 7), KindW(s11, 7), fr.x), fr.y);
+                    float3 gravelC = float3(0.47, 0.42, 0.34) * (0.85 + 0.3 * n3);
+                    float2 sett = frac(cf * 4.0); float jw = fwidth(cf.x * 4.0);
+                    float joint = (1 - smoothstep(0.0, 0.08 + jw, min(min(sett.x, 1 - sett.x), min(sett.y, 1 - sett.y)))) * saturate(1.5 - jw * 2);
+                    float3 pavedC = float3(0.45, 0.44, 0.41) * (0.85 + 0.25 * thash(floor(cf * 4.0))) * (1 - 0.35 * joint);
+                    col = lerp(col, gravelC, smoothstep(0.3, 0.6, wg + rag * 0.3) * 0.9);
+                    col = lerp(col, pavedC, smoothstep(0.3, 0.6, wpv + rag * 0.2));
+                    roadW = saturate(wg + wpv);
                     float wear = _TSt.SampleLevel(sampler_linear_clamp, guv, 0).w;
                     col = lerp(col, float3(0.30, 0.23, 0.15) * (0.85 + 0.2 * n3), smoothstep(0.12, 0.55, wear + rag * 0.4) * 0.8);   // paths
                 }
@@ -255,6 +266,7 @@ Shader "Terrarium/Terrain"
                         col = lerp(col, ink, hl * steep * 0.45);
                         col = lerp(col, ink, l1 * 0.35);
                         col = lerp(col, ink, l5 * 0.7);
+                        col = lerp(col, float3(0.45, 0.16, 0.08), smoothstep(0.25, 0.6, roadW) * 0.75);   // roads in red ink
                         // fields and paths: a faint red-brown, as a surveyor marks cultivation
                         col = lerp(col, float3(0.55, 0.38, 0.22), smoothstep(0.3, 0.6, KindW(_TSt.SampleLevel(sampler_linear_clamp, guv, 0), 1)) * 0.25);
                         float3 sea = lerp(float3(0.42, 0.56, 0.58), float3(0.25, 0.40, 0.48), smoothstep(1, 30, dw)) * paper;

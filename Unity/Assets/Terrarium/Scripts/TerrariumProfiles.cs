@@ -293,7 +293,7 @@ namespace Terrarium
                     string nm = bl.type == BuildingType.Monument ? Society.MonumentNames[Mathf.Clamp(bl.sub, 0, 3)] : bl.type switch
                     {
                         BuildingType.Longhouse => "longhouse", BuildingType.Granary => "granary", BuildingType.MineHead => "mine head",
-                        BuildingType.Kiln => "kiln", BuildingType.Smithy => "smithy", _ => "market"
+                        BuildingType.Kiln => "kiln", BuildingType.Smithy => "smithy", BuildingType.Boatyard => "boatyard", _ => "market"
                     };
                     counts.TryGetValue(nm, out int c); counts[nm] = c + 1;
                 }
@@ -305,6 +305,9 @@ namespace Terrarium
             if (stores.Length > 0) Stat("Goods", stores.Substring("Stores: ".Length));
             int mines = 0; foreach (var m in b.mines) if (!m.done) mines++;
             int bridges = 0; foreach (var br in soc.bridges) if (br.band == b && !br.gone) bridges++;
+            int roadCells = 0; foreach (int ri in soc.roads) if ((soc.st.Pos(ri) - b.camp).magnitude < 340) roadCells++;
+            if (roadCells > 0) Stat("Roads", $"{roadCells * TerrariumSim.CellSize * 3.281f / 5280f:0.0} miles of made road within a mile and a quarter");
+            if (Society.Craft(b.tribe) > 0) Stat("Boats", Upper1(Society.CraftNames[Society.Craft(b.tribe)]));
             if (mines > 0 || bridges > 0) Stat("Works", (mines > 0 ? Plural(mines, "mine", "mines") : "") + (mines > 0 && bridges > 0 ? ", " : "") + (bridges > 0 ? Plural(bridges, "bridge", "bridges") : ""));
             if (b.settled)
             {
