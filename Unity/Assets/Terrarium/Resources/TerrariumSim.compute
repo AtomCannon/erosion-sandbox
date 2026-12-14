@@ -1105,6 +1105,8 @@ void Plan(uint3 id : SV_DispatchThreadID)
     float fert = saturate(o.y) * saturate(soil / 0.5) * (0.55 + 0.45 * saturate(o.x)) * (0.6 + 0.4 * SoilFert[ti]);
     float hx = Hs[cl(p + int2(1, 0))].x - Hs[cl(p - int2(1, 0))].x, hz = Hs[cl(p + int2(0, 1))].x - Hs[cl(p - int2(0, 1))].x;
     float ang = frac(atan2(hz, hx) / 6.2831853 + 1);
-    float wf = (W[p].x > 0.05 || C[p].x > 0.5 || b.z > 0.85) ? 1 : saturate(v.z + v.w) * 0.8;
+    // water: 1 for a flowing river or stream, 0.985 for still water, ice or a bog; otherwise how wooded (<= 0.8)
+    float flowing = W[p].x > 0.05 && length(W[p].yz) * uCell > 0.12 ? 1 : 0;
+    float wf = flowing > 0 ? 1 : (W[p].x > 0.05 || C[p].x > 0.5 || b.z > 0.85) ? 0.985 : saturate(v.z + v.w) * 0.8;
     oPlan[p] = float4(saturate(slopeAt(p)), fert, ang, wf);
 }

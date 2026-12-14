@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Terrarium
@@ -47,7 +48,7 @@ namespace Terrarium
             prevailing = (float)r.NextDouble() * Mathf.PI * 2;
             angOff = 0; windSpeed = windTarget = 6; rh = .6f;
             dryYear = warmYear = 0; year = 1; insect = Vector4.zero; insectYears = 0;
-            quake = 0; pendingSlip = 0; lastEvent = ""; lastEventTime = -999;
+            quake = 0; pendingSlip = 0; lastEvent = ""; lastEventTime = -999; notices.Clear();
             windDir = new Vector2(Mathf.Cos(prevailing), Mathf.Sin(prevailing));
         }
 
@@ -73,7 +74,18 @@ namespace Terrarium
             }
         }
 
-        public void Event(string what, float now) { lastEvent = what; lastEventTime = now; }
+        /// <summary>Something that happened, for the notices under the status bar and the chronicle. Notices
+        /// with a place can be clicked to fly the camera there.</summary>
+        public sealed class Notice { public string text; public float simTime, realTime; public int year, day; public bool hasPlace; public Vector2 cell; }
+        public readonly List<Notice> notices = new List<Notice>();
+        public int DayOfYear => Mathf.FloorToInt(Phase * 365f) + 1;
+
+        public void Event(string what, float now, Vector2? at = null)
+        {
+            lastEvent = what; lastEventTime = now;
+            notices.Add(new Notice { text = what, simTime = now, realTime = Time.unscaledTime, year = Year, day = DayOfYear, hasPlace = at.HasValue, cell = at ?? default });
+            if (notices.Count > 400) notices.RemoveAt(0);
+        }
 
         /// <summary>Advance by dts simulated seconds. morph = landscape years per calendar year.</summary>
         public void Step(float dts, float now, int N, float morph)

@@ -34,8 +34,9 @@ namespace Terrarium
             public float kind, minPx, maxBoost;
         }
         Layer persons, huts, fires, animals, houses, granaries, mineheads, banks, palisades, stoneWalls, gates, watchtowers, stoneTowers,
-              timberBridges, stoneBridges, kilns, smithies, markets, boats;
+              timberBridges, stoneBridges, kilns, smithies, markets, boats, barrows, circles, shrines, temples, idols;
         readonly List<Layer> layers = new List<Layer>();
+        readonly Vector4[] bridgeEnds = new Vector4[64];
 
         void OnEnable()
         {
@@ -55,12 +56,17 @@ namespace Terrarium
             gates = MakeLayer(AgentMeshes.Gate(), shader, 1, 0f, 1);
             watchtowers = MakeLayer(AgentMeshes.Tower(false), shader, 4, 6f, 4);
             stoneTowers = MakeLayer(AgentMeshes.Tower(true), shader, 1, 6f, 4);
-            timberBridges = MakeLayer(AgentMeshes.Bridge(false), shader, 1, 0f, 1);
-            stoneBridges = MakeLayer(AgentMeshes.Bridge(true), shader, 1, 0f, 1);
+            timberBridges = MakeLayer(AgentMeshes.Bridge(false), shader, 5, 0f, 1);
+            stoneBridges = MakeLayer(AgentMeshes.Bridge(true), shader, 5, 0f, 1);
             kilns = MakeLayer(AgentMeshes.Kiln(), shader, 4, 6f, 6);
             smithies = MakeLayer(AgentMeshes.Smithy(), shader, 4, 6f, 6);
             markets = MakeLayer(AgentMeshes.Market(), shader, 1, 10f, 4);
             boats = MakeLayer(AgentMeshes.Boat(), shader, 1, 6f * 5f / 1.7f, 24);   // grows with the people in it
+            barrows = MakeLayer(AgentMeshes.Barrow(), shader, 1, 8f, 4);
+            circles = MakeLayer(AgentMeshes.StoneCircle(), shader, 1, 10f, 4);
+            shrines = MakeLayer(AgentMeshes.Shrine(), shader, 4, 7f, 5);
+            temples = MakeLayer(AgentMeshes.Temple(), shader, 1, 9f, 5);
+            idols = MakeLayer(AgentMeshes.Idol(), shader, 1, 3f, 6);
             if (sim.N > 0) OnGenerated();
         }
 
@@ -95,11 +101,30 @@ namespace Terrarium
         public readonly List<string> Log = new List<string>();
         void Chronicle(string s)
         {
-            sim.Climate.Event(s, sim.SimTime);
+            sim.Climate.Event(s, sim.SimTime, PlaceOf(s));
             float ph = sim.Climate.Phase;
             string season = ph < .25f ? "spring" : ph < .5f ? "summer" : ph < .75f ? "autumn" : "winter";
             Log.Add($"Year {Mathf.FloorToInt(day / 365f) + 1}, {season}: {s}");
             if (Log.Count > 300) Log.RemoveAt(0);
+        }
+
+        /// <summary>Where a piece of news happened: the place the society named, or else the settlement (or
+        /// the largest settlement of the people) the text speaks of first.</summary>
+        Vector2? PlaceOf(string s)
+        {
+            if (Society == null) return null;
+            if (Society.focus.HasValue) return Society.focus;
+            Band best = null; int at = int.MaxValue, len = 0;
+            foreach (var b in Society.AllBands)
+            {
+                if (string.IsNullOrEmpty(b.name)) continue;
+                int i = s.IndexOf(b.name, System.StringComparison.Ordinal);
+                if (i >= 0 && (i < at || i == at && b.name.Length > len)) { at = i; len = b.name.Length; best = b; }
+            }
+            if (best != null) return best.camp;
+            foreach (var t in Society.tribes)
+                if (t.bands.Count > 0 && s.Contains(t.name)) { Band big = t.bands[0]; foreach (var b in t.bands) if (b.Count > big.Count) big = b; return big.camp; }
+            return null;
         }
 
         bool planAsked;
@@ -200,6 +225,21 @@ namespace Terrarium
                         if (!bl.built) continue;
                         // timber and daub, a touch of the tribe's colour in the paint
                         var wall = Color.Lerp(new Color(.55f, .45f, .34f), tc, .12f);
+                        if (bl.type == BuildingType.Monument)
+                        {
+                            var mk = (MonumentKind)bl.sub;
+                            var mc = mk == MonumentKind.Barrow ? new Color(.36f, .42f, .24f) : mk == MonumentKind.StoneCircle ? new Color(.62f, .61f, .58f) : mk == MonumentKind.Shrine ? new Color(.52f, .41f, .30f) : new Color(.74f, .71f, .64f);
+                            (mk == MonumentKind.Barrow ? barrows : mk == MonumentKind.StoneCircle ? circles : mk == MonumentKind.Shrine ? shrines : temples)
+                                .list.Add(new Agent { a = new Vector4(bl.pos.x, bl.pos.y, bl.yaw, bl.lengthM), b = new Vector4(mc.r, mc.g, mc.b, 0) });
+                            if (bl.material != null)
+                            {
+                                // the image stands in front of the door, catching the light
+                                var ic = bl.material == "gold" ? new Color(1f, .78f, .25f) : bl.material == "bronze" ? new Color(.78f, .55f, .28f) : new Color(.80f, .45f, .30f);
+                                var front = bl.pos + new Vector2(Mathf.Sin(bl.yaw), Mathf.Cos(bl.yaw)) * (bl.lengthM * .62f / TerrariumSim.CellSize);
+                                idols.list.Add(new Agent { a = new Vector4(front.x, front.y, bl.yaw + Mathf.PI, 1.6f), b = new Vector4(ic.r, ic.g, ic.b, 0) });
+                            }
+                            continue;
+                        }
                         var L = bl.type switch
                         {
                             BuildingType.Granary => granaries, BuildingType.MineHead => mineheads, BuildingType.Kiln => kilns,
@@ -236,29 +276,29 @@ namespace Terrarium
                         if (p.work != Work.Camp) { var w = (p.work == Work.Hunt && p.quarry != null ? p.quarry.pos : p.site) - p.pos; if (w.sqrMagnitude > 1) yaw = Mathf.Atan2(w.x, w.y); }
                         // on the water: in a boat, on a bridge, or wading
                         float flag = 3;
-                        if (Structures.Water(Structures.Cell(p.pos)))
+                        int onBridge = p.work == Work.Fish ? -1 : Society.BridgeAt(p.pos);
+                        if (onBridge >= 0 && onBridge < 64) flag = 10 + onBridge;                       // walking over the deck
+                        else if (p.work == Work.Fish && (p.knows & Tech.Boats) != 0 && Structures.Water(Structures.Cell(p.pos)))
                         {
-                            if (p.work == Work.Fish && (p.knows & Tech.Boats) != 0)
-                            {
-                                flag = 2;
-                                boats.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, yaw + 1.5708f, 5f), b = new Vector4(.42f, .32f, .22f, 2) });
-                            }
-                            else if (Society.OnBridge(p.pos)) flag = 1;
+                            flag = 2;
+                            boats.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, yaw + 1.5708f, 5f), b = new Vector4(.42f, .32f, .22f, 2) });
                         }
                         persons.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, yaw, size), b = new Vector4(c.r, c.g, c.b, flag) });
                     }
                 }
             if (people)
+            {
+                for (int k = 0; k < bridgeEnds.Length; k++)
+                    bridgeEnds[k] = k < Society.bridges.Count ? new Vector4(Society.bridges[k].a.x, Society.bridges[k].a.y, Society.bridges[k].b.x, Society.bridges[k].b.y) : Vector4.zero;
+                Shader.SetGlobalVectorArray("_TBridgeEnds", bridgeEnds);
+            }
+            if (people)
                 foreach (var br in Society.bridges)
                 {
-                    var d = br.b - br.a; float lenM = d.magnitude * TerrariumSim.CellSize; int n = Mathf.Max(1, Mathf.CeilToInt(lenM / 4f));
-                    float yaw = Mathf.Atan2(d.x, d.y);
-                    var col = br.stone ? new Color(.64f, .62f, .58f) : new Color(.50f, .39f, .27f);
+                    // pieces about 4 m long; the shader lays them as one deck from bank to bank
+                    float lenM = Vector2.Distance(br.a, br.b) * TerrariumSim.CellSize; int n = Mathf.Max(1, Mathf.CeilToInt(lenM / 4f));
                     for (int k = 0; k < n; k++)
-                    {
-                        var q = Vector2.Lerp(br.a, br.b, (k + .5f) / n);
-                        (br.stone ? stoneBridges : timberBridges).list.Add(new Agent { a = new Vector4(q.x, q.y, yaw, 4f * lenM / (n * 4f) + .05f), b = new Vector4(col.r, col.g, col.b, 1) });
-                    }
+                        (br.stone ? stoneBridges : timberBridges).list.Add(new Agent { a = new Vector4(br.a.x, br.a.y, br.b.x, br.b.y), b = new Vector4((k + .5f) / n, lenM / n + .08f, br.stone ? 1 : 0, 0) });
                 }
             if (wildlife)
                 foreach (var h in Wild.herds)
@@ -383,7 +423,7 @@ namespace Terrarium
             else if (Land.plantFood[i] > Land.AreaHa * 2) lines.Add("Berries, nuts and roots to gather");
         }
 
-        static string Stores(Band b)
+        public static string Stores(Band b)
         {
             var g = b.goods; var parts = new List<string>();
             void Add(Good k, string name) { if (g[(int)k] >= 1) parts.Add($"{g[(int)k]:0} {name}"); }
@@ -394,7 +434,7 @@ namespace Terrarium
             return parts.Count > 0 ? "Stores: " + string.Join(", ", parts) : "";
         }
 
-        static string TraitLine(Tribe t)
+        public static string TraitLine(Tribe t)
         {
             var words = new List<string>();
             if (t.T(Trait.Aggression) > .65f) words.Add("fierce"); else if (t.T(Trait.Aggression) < .35f) words.Add("peaceable");

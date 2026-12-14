@@ -319,6 +319,75 @@ namespace Terrarium
             return b.Make("Boat");
         }
 
+        /// <summary>A burial mound, 1 across: a low grassy barrow with a ring of kerb stones and a stone-lined entrance.</summary>
+        public static Mesh Barrow()
+        {
+            var b = new B();
+            b.Cone(Vector3.zero, .42f, .16f, 14, .85f);
+            b.Cone(new Vector3(0, .1f, 0), .26f, .08f, 12, .9f);
+            for (int i = 0; i < 16; i++)
+            {
+                float a = i * Mathf.PI * 2 / 16;
+                b.Box(new Vector3(Mathf.Cos(a) * .46f, .015f, Mathf.Sin(a) * .46f), new Vector3(.035f, .03f, .035f), .55f, 1);
+            }
+            b.Box(new Vector3(0, .03f, .44f), new Vector3(.08f, .06f, .06f), .3f, 1);
+            return b.Make("Barrow");
+        }
+
+        /// <summary>A circle of standing stones, 1 across, with a taller pair framing the midwinter sunrise.</summary>
+        public static Mesh StoneCircle()
+        {
+            var b = new B();
+            for (int i = 0; i < 14; i++)
+            {
+                float a = i * Mathf.PI * 2 / 14, h = .1f + (i * 37 % 5) * .012f;
+                b.Box(new Vector3(Mathf.Cos(a) * .44f, h * .5f, Mathf.Sin(a) * .44f), new Vector3(.045f, h, .03f), .75f + (i % 3) * .06f);
+            }
+            b.Box(new Vector3(-.06f, .1f, .5f), new Vector3(.05f, .2f, .04f), .8f);
+            b.Box(new Vector3(.06f, .1f, .5f), new Vector3(.05f, .2f, .04f), .8f);
+            b.Box(new Vector3(0, .21f, .5f), new Vector3(.19f, .035f, .05f), .78f);
+            b.Box(new Vector3(0, .02f, 0), new Vector3(.07f, .04f, .12f), .7f);   // the altar stone
+            return b.Make("StoneCircle");
+        }
+
+        /// <summary>A timber shrine, 1 long: a carved post before a small hall with a steep thatched roof.</summary>
+        public static Mesh Shrine()
+        {
+            var b = new B();
+            b.Box(new Vector3(0, .02f, 0), new Vector3(.5f, .04f, .7f), .6f);                     // a raised floor
+            b.Box(new Vector3(0, .14f, -.05f), new Vector3(.36f, .2f, .5f), .8f);                // walls
+            b.Roof(new Vector3(0, 0, -.05f), .5f, .64f, .22f, .55f, 1f);
+            b.Box(new Vector3(0, .12f, .21f), new Vector3(.1f, .16f, .01f), .15f);               // the door
+            b.Box(new Vector3(0, .3f, .42f), new Vector3(.05f, .6f, .05f), .55f);                // carved post
+            b.Box(new Vector3(0, .56f, .42f), new Vector3(.1f, .08f, .08f), .5f);
+            return b.Make("Shrine");
+        }
+
+        /// <summary>A stone temple, 1 long: a stepped platform, a ring of columns and a pitched stone roof.</summary>
+        public static Mesh Temple()
+        {
+            var b = new B();
+            b.Box(new Vector3(0, .02f, 0), new Vector3(.62f, .04f, .9f), .7f);
+            b.Box(new Vector3(0, .06f, 0), new Vector3(.54f, .04f, .82f), .78f);
+            b.Box(new Vector3(0, .17f, -.08f), new Vector3(.32f, .18f, .5f), .9f);              // the inner room
+            for (int i = 0; i < 6; i++)
+                foreach (var x in new[] { -.22f, .22f })
+                    b.Box(new Vector3(x, .17f, -.33f + i * .13f), new Vector3(.04f, .18f, .04f), .95f);
+            b.Roof(Vector3.zero, .58f, .86f, .26f, .4f, .85f, 0);
+            return b.Make("Temple");
+        }
+
+        /// <summary>An image of a god in precious metal, 1 tall, on a plinth.</summary>
+        public static Mesh Idol()
+        {
+            var b = new B();
+            b.Box(new Vector3(0, .1f, 0), new Vector3(.5f, .2f, .5f), .55f);
+            b.Box(new Vector3(0, .45f, 0), new Vector3(.26f, .5f, .2f), 1f);
+            b.Box(new Vector3(0, .8f, 0), new Vector3(.18f, .2f, .18f), 1f);
+            b.Cone(new Vector3(0, .9f, 0), .16f, .14f, 6, 1.1f);
+            return b.Make("Idol");
+        }
+
         /// <summary>A campfire: a ring of stones and glowing embers.</summary>
         public static Mesh Fire()
         {

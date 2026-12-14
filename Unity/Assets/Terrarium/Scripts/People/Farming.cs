@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Terrarium
 {
-    public enum BuildingType { Longhouse, Granary, MineHead, Kiln, Smithy, Market }
+    public enum BuildingType { Longhouse, Granary, MineHead, Kiln, Smithy, Market, Monument }
 
     public sealed class Building
     {
@@ -12,6 +12,7 @@ namespace Terrarium
         public Vector2 pos; public float yaw, lengthM;
         public Household home;
         public bool built;
+        public int sub; public string material;   // monuments: what kind, and the precious metal of its image
         public readonly List<int> cells = new List<int>();
     }
 
@@ -151,7 +152,7 @@ namespace Terrarium
         Building PlaceBuilding(Band b, BuildingType type, Household h)
         {
             int len = type == BuildingType.Longhouse ? 3 : type == BuildingType.Market ? 2 : 1;
-            bool edge = type == BuildingType.Kiln || type == BuildingType.Smithy;   // fire and smoke at the edge of the village
+            bool edge = type == BuildingType.Kiln || type == BuildingType.Smithy || type == BuildingType.Monument;   // fire and smoke at the edge of the village
             int existing = b.buildings.Count;
             float r = 10 + 5 * Mathf.Sqrt(existing + 1);     // cells: the village grows outward
             Building best = null; float bs = -1e9f;
@@ -341,7 +342,7 @@ namespace Terrarium
                     var p = workers[workers.Count - 1]; workers.RemoveAt(workers.Count - 1);
                     float kk = (.5f + p.skill) * (p.age < 14 ? .5f : 1) * (.35f + .65f * p.health);
                     p.work = Work.Farm; p.site = st.Pos(f.cells[(int)(R() * f.cells.Count)]);
-                    st.Walk(HomeOf(b, p), p.site, .15f);
+                    WalkTo(b, p, HomeOf(b, p), p.site, .15f);
                     if (reap)
                     {
                         f.work += ReapHaPerDay * kk / Mathf.Max(.05f, f.Ha);
@@ -387,6 +388,7 @@ namespace Terrarium
             if (day % 20 == 7) PlanDefence(t, b, day);
             if (day % 30 == 13) PlanBridge(t, b);
             if (day % 30 == 23) PlanWorkshops(t, b);
+            if (day % 30 == 3) PlanMonument(t, b, day);
         }
 
         float FieldHa(Band b) { float a = 0; foreach (var f in b.fields) a += f.Ha; return a; }
@@ -434,7 +436,7 @@ namespace Terrarium
                 int to = FarmSite(t, b, land.Index(b.camp), BlocksFor(6000), BlocksFor(2500));
                 if (to >= 0)
                 {
-                    var nb = new Band { tribe = t, campSince = day };
+                    var nb = new Band { tribe = t, campSince = day, founded = day };
                     int half = b.households.Count / 2;
                     for (int k = 0; k < half; k++)
                     {
@@ -450,6 +452,7 @@ namespace Terrarium
                     nb.camp = b.camp;
                     Settle(t, nb, to, false);
                     chronicle?.Invoke($"{nb.Count} people of the {b.name} left to found a new village, {nb.name}");
+                    Hist(t, $"People of the {b.name} founded a new village, {nb.name}");
                 }
             }
         }
@@ -469,6 +472,7 @@ namespace Terrarium
                 if (R() < p)
                 {
                     t.farming = true; t.era = "Early farmers";
+                    Hist(t, "They learned to sow grain from farming neighbours");
                     chronicle?.Invoke($"The {t.name} have learned to sow grain from their farming neighbours");
                 }
             }

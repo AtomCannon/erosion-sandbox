@@ -19,6 +19,21 @@ float3 _TSun, _TGrass, _TView;   // _TView points from the scene toward the came
 float4 _TBrush;   // world x, z, radius, visible
 float _TMaxY;     // world height above every peak (shadow march stops there)
 float _TGeoView;
+float _TMapView;   // 0 natural, 2 soil pH, 3 soil fertility, 4 forest age, 5 tree type (geology has its own switch)
+float _TMapOre;    // geology: 0 shows every ore; 1..6 picks out one (flint, coal, iron, copper, tin, gold)
+float _TWaterView; // 0 natural, 1 flow speed and direction, 2 water temperature
+
+// colour ramps for the map views (the same stops are drawn in the map key)
+float3 ramp6(float t, float3 a, float3 b, float3 c, float3 d, float3 e, float3 f)
+{
+    t = saturate(t) * 5; float k = frac(t); int i = (int)min(floor(t), 4);
+    return i == 0 ? lerp(a, b, k) : i == 1 ? lerp(b, c, k) : i == 2 ? lerp(c, d, k) : i == 3 ? lerp(d, e, k) : lerp(e, f, k);
+}
+float3 rampPH(float ph) { return ramp6((ph - 4) / 5, float3(0.80, 0.20, 0.15), float3(0.95, 0.55, 0.15), float3(0.95, 0.90, 0.35), float3(0.45, 0.78, 0.35), float3(0.25, 0.55, 0.85), float3(0.45, 0.30, 0.70)); }
+float3 rampFert(float t) { return ramp6(t, float3(0.55, 0.40, 0.28), float3(0.68, 0.55, 0.33), float3(0.80, 0.75, 0.40), float3(0.60, 0.72, 0.33), float3(0.38, 0.66, 0.26), float3(0.20, 0.60, 0.20)); }
+float3 rampAge(float t) { return ramp6(t, float3(0.80, 0.92, 0.55), float3(0.45, 0.75, 0.35), float3(0.25, 0.62, 0.28), float3(0.15, 0.50, 0.25), float3(0.08, 0.38, 0.26), float3(0.05, 0.25, 0.25)); }
+float3 rampFlow(float t) { return ramp6(t, float3(0.10, 0.20, 0.55), float3(0.15, 0.65, 0.85), float3(0.55, 0.85, 0.65), float3(0.95, 0.90, 0.30), float3(0.95, 0.55, 0.20), float3(0.90, 0.25, 0.15)); }
+float3 rampTemp(float t) { return ramp6(t, float3(0.45, 0.35, 0.80), float3(0.20, 0.60, 0.90), float3(0.30, 0.80, 0.70), float3(0.30, 0.80, 0.45), float3(0.95, 0.85, 0.30), float3(0.95, 0.45, 0.20)); }
 float4 _TLeaf;    // broadleaf foliage colour (rgb) and how much is on the trees (a)
 float _TAutumn;
 float _TTrees;
@@ -152,6 +167,8 @@ float3 geoMapColour(int band, float2 ore)
     else if (ore.x == DEP_COAL) c = float3(0.08, 0.08, 0.09);
     else if (ore.x == DEP_IRON) c = float3(0.75, 0.30, 0.12);
     else if (ore.x == DEP_FLINT) c = float3(0.25, 0.35, 0.65);
+    // one ore picked out: everything else fades to a pale ground
+    if (_TMapOre > 0.5 && abs(ore.x - _TMapOre) > 0.5) c = lerp(c, dot(c, float3(0.3, 0.59, 0.11)).xxx * 0.6 + 0.3, ore.x > 0 ? 0.85 : 0.7);
     return c;
 }
 #endif

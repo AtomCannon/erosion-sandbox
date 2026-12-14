@@ -124,7 +124,7 @@ namespace Terrarium
                         Note(r, $"The {A.name} and the {B.name} met for the first time" + (r.standing > .2f ? ", and parted friends" : r.standing < -.2f ? ", and did not trust each other" : ""));
                     }
                     // temperament pulls the standing toward where these two peoples naturally sit
-                    float natural = (trade - aggr) * .6f + .05f;
+                    float natural = (trade - aggr) * .6f + .05f + (A.culture.faith == B.culture.faith ? .08f : 0);   // one faith draws peoples together
                     r.standing += (natural - r.standing) * .025f;
                     // crowding: camps and fields close to the other people's breed quarrels over game, wood and land
                     float press = 0;
@@ -163,7 +163,12 @@ namespace Terrarium
                 }
         }
 
-        void Note(Relation r, string s) { r.last = s; chronicle?.Invoke(s); }
+        void Note(Relation r, string s)
+        {
+            r.last = s; chronicle?.Invoke(s);
+            if (s.Contains("first time") || s.Contains("began to trade") || s.Contains("taken up arms") || s.Contains("made peace") || s.Contains("has ceased") || s.Contains("gave grain") || s.Contains("turned away"))
+            { Hist(r.a, s); Hist(r.b, s); }
+        }
 
         void SendTraders(Relation r, Band x, Band y, int day)
         {

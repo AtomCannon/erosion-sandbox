@@ -83,7 +83,7 @@ namespace Terrarium
                     t.finds[i] = f;
                     if (!News(t, f.ore, f.rich)) continue;
                     string what = land.ore[i] switch { 1 => "flint nodules weathering out of the chalk", 2 => "a black seam that burns", 3 => "rusty red stone", 4 => "green stains on the rocks", 5 => "heavy dark pebbles", _ => "a glint of gold in a quartz vein" };
-                    chronicle?.Invoke($"{WhoNoticed(p)} of the {b.name} noticed {what} near {Names.Place(land, i).ToLowerInvariant()}");
+                    Say($"{WhoNoticed(p)} of the {b.name} noticed {what} near {Names.Place(land, i).ToLowerInvariant()}", land.Center(i));
                 }
                 else if (land.placer[i] > .02f && (p.work == Work.Fish || p.work == Work.Gather) && R() < .004f * eye)
                 {
@@ -137,7 +137,7 @@ namespace Terrarium
             var c = p.site;
             digs.Add(new Dig { cell = c, radius = 1.3f, metres = .8f, mode = 1 });
             digs.Add(new Dig { cell = c + new Vector2(2.2f, .8f), radius = 1.2f, metres = .45f, mode = 0, mat = 2 });
-            if (hit && News(t, f.ore, f.rich)) chronicle?.Invoke($"A test pit of the {b.name} struck {OreNames[f.ore]} near {Names.Place(land, i).ToLowerInvariant()}");
+            if (hit && News(t, f.ore, f.rich)) Say($"A test pit of the {b.name} struck {OreNames[f.ore]} near {Names.Place(land, i).ToLowerInvariant()}", land.Center(i));
         }
 
         /// <summary>Worth telling: the first find of an ore, or an unusually rich one.</summary>
@@ -202,7 +202,7 @@ namespace Terrarium
                 m.head = new Building { type = BuildingType.MineHead, pos = site - (m.spoil - site).normalized * 3.4f, yaw = R() * 6.283f, lengthM = 6, built = true };   // on the rim, across from the spoil
                 b.buildings.Add(m.head);
                 find.mine = m; b.mines.Add(m);
-                chronicle?.Invoke($"The {b.name} opened a {(m.ore == 1 ? "flint pit" : OreNames[m.ore] + " mine")} near {Names.Place(land, m.block).ToLowerInvariant()}");
+                Say($"The {b.name} opened a {(m.ore == 1 ? "flint pit" : OreNames[m.ore] + " mine")} near {Names.Place(land, m.block).ToLowerInvariant()}", m.cell);
             } });
         }
 
@@ -226,14 +226,14 @@ namespace Terrarium
             if (m.wetDays > 25)
             {
                 m.done = true; m.find.state = FindState.WorkedOut;
-                chronicle?.Invoke($"The {b.name}'s {OreNames[m.ore]} {(m.ore == 1 ? "pit" : "mine")} flooded and was left");
+                Say($"The {b.name}'s {OreNames[m.ore]} {(m.ore == 1 ? "pit" : "mine")} flooded and was left", m.cell);
                 return;
             }
             float maxDepth = m.ore == 1 && (b.tribe.techs & Tech.Mining) == 0 ? 12 : 30;   // without propped shafts a pit stops at about 40 ft
             if (m.poorDays > 30 || m.depth > maxDepth)
             {
                 m.done = true; m.find.state = FindState.WorkedOut;
-                chronicle?.Invoke(m.depth > maxDepth ? $"The {b.name}'s {OreNames[m.ore]} mine is too deep to drain and has been left" : $"The {b.name}'s {OreNames[m.ore]} mine is worked out");
+                Say(m.depth > maxDepth ? $"The {b.name}'s {OreNames[m.ore]} mine is too deep to drain and has been left" : $"The {b.name}'s {OreNames[m.ore]} mine is worked out", m.cell);
             }
         }
 
@@ -381,6 +381,7 @@ namespace Terrarium
             if (who == null) return;
             foreach (var q in who.home.members) if (q.age >= 12) q.knows |= tech;    // a household works together
             t.techs |= tech; t.era = EraOf(t);
+            Hist(t, $"Worked out {TechName(tech)} for themselves, at {b.name}");
             chronicle?.Invoke(tech switch
             {
                 Tech.Pottery => $"Women of the {b.name} have learned to fire clay into pots",
@@ -414,6 +415,7 @@ namespace Terrarium
                 foreach (var q in who.home.members) if (q.age >= 12) q.knows |= (Tech)bit;
                 learner.tribe.techs |= (Tech)bit; learner.tribe.era = EraOf(learner.tribe);
                 chronicle?.Invoke($"The {learner.name} learned {TechName((Tech)bit)} from the {from.name}");
+                Hist(learner.tribe, $"Learned {TechName((Tech)bit)} from the {from.name}");
                 return;
             }
         }

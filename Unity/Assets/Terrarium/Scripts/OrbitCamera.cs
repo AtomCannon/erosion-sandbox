@@ -34,10 +34,29 @@ namespace Terrarium
             target = new Vector3(sim.N * .05f, sim.seaLevel * TerrariumSim.VEX, -sim.N * .07f);
         }
 
+        // a smooth flight to somewhere the user picked (a notice, a settlement card)
+        Vector3 flyFrom, flyTo; float flyZoomFrom, flyZoomTo, flyT = -1;
+        public void FlyTo(Vector2 cell, float toZoom = 45f)
+        {
+            if (!sim) return;
+            float h = sim.SurfaceAt(cell.x, cell.y) * TerrariumSim.VEX;
+            flyFrom = target; flyTo = new Vector3(cell.x - sim.N * .5f, h, cell.y - sim.N * .5f);
+            flyZoomFrom = zoom; flyZoomTo = toZoom; flyT = 0;
+        }
+
         void LateUpdate()
         {
             var m = Mouse.current; var k = Keyboard.current;
             float dt = Time.unscaledDeltaTime;
+            if (flyT >= 0)
+            {
+                flyT = Mathf.Min(1, flyT + dt / 1.2f);
+                float e = Mathf.SmoothStep(0, 1, flyT);
+                target = Vector3.Lerp(flyFrom, flyTo, e);
+                // ease out to see the way, then in
+                zoom = Mathf.Lerp(flyZoomFrom, flyZoomTo, e) * (1 + .6f * Mathf.Sin(e * Mathf.PI) * Mathf.Clamp01(Vector3.Distance(flyFrom, flyTo) / Mathf.Max(1, zoom * 2)));
+                if (flyT >= 1) flyT = -1;
+            }
             float N = sim ? sim.N : 512;
             if (m != null)
             {

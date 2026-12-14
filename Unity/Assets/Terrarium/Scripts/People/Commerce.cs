@@ -9,6 +9,7 @@ namespace Terrarium
     {
         public Band band; public Vector2 a, b; public bool stone; public float builtLevel; public int floodDays;
         public bool gone;
+        public Vector2 Mid => (a + b) * .5f;
     }
 
     /// <summary>
@@ -22,6 +23,8 @@ namespace Terrarium
     public sealed partial class Society
     {
         public readonly List<Bridge> bridges = new List<Bridge>();
+        public Vector2? focus;   // where the news being told happened, while it is told
+        void Say(string s, Vector2 at) { focus = at; chronicle?.Invoke(s); focus = null; }
 
         // ---------------------------------------------------------------- bridges
         /// <summary>Water cells crossed along a straight line, as runs: (first cell index along, length in cells).</summary>
@@ -48,6 +51,8 @@ namespace Terrarium
         public static float DistToSegment(Vector2 p, Vector2 a, Vector2 b) => DistToSeg(p, a, b);
         public int Today => today;
         public bool OnBridge(Vector2 p) => Bridged(p, 1.2f);
+        /// <summary>Index of the bridge whose deck a point is on, or -1.</summary>
+        public int BridgeAt(Vector2 p) { for (int i = 0; i < bridges.Count; i++) if (DistToSeg(p, bridges[i].a, bridges[i].b) < 1.5f) return i; return -1; }
 
         static float DistToSeg(Vector2 p, Vector2 a, Vector2 b)
         {
@@ -63,11 +68,12 @@ namespace Terrarium
             // a village keeps a bridge or two, more as it grows; most streams are waded
             int own = 0; foreach (var br in bridges) if (br.band == b) own++;
             if (own >= 1 + b.Count / 30 || b.Count < 15) return;
-            // the routes that matter most: to kin and trading partners, to the mines, then out to the furthest fields
+            // the routes that matter most: out to the fields (grain comes home on backs and sledges), then the
+            // roads to kin and trading partners, then the mines
             var targets = new List<Vector2>();
+            foreach (var f in b.fields) targets.Add(f.centre);
             foreach (var o in AllBands) if (o != b && (o.tribe == t || Rel(t, o.tribe).trading) && Km(o.camp, b.camp) < 12) targets.Add(o.camp);
             foreach (var m in b.mines) if (!m.done) targets.Add(m.cell);
-            foreach (var f in b.fields) if (Vector2.Distance(f.centre, b.camp) > 50) targets.Add(f.centre);
             foreach (var target in targets)
             {
                 var runs = WaterRuns(b.camp, target);
@@ -79,13 +85,14 @@ namespace Terrarium
                     var dir = (target - b.camp).normalized; var side = new Vector2(-dir.y, dir.x);
                     Vector2 mid = b.camp + dir * (r.x + r.y * .5f);
                     if (Bridged(mid, 30)) continue;
+                    if (!st.Flowing(st.Cell(mid))) continue;                                // a river, not a pond or a flooded meadow
                     // the narrowest crossing within a stone's throw either side
                     Vector2 bestA = default, bestB = default; float bestLen = 1e9f;
                     for (int off = -10; off <= 10; off += 2)
                     {
                         var c = mid + side * off;
                         // walk out from the water both ways along the route's direction to find the banks
-                        if (!st.Water(st.Cell(c))) continue;
+                        if (!st.Flowing(st.Cell(c))) continue;
                         float s0 = 0, s1 = 0;
                         while (s0 < 20 && st.Water(st.Cell(c - dir * s0))) s0 += .5f;
                         while (s1 < 20 && st.Water(st.Cell(c + dir * s1))) s1 += .5f;
@@ -104,7 +111,7 @@ namespace Terrarium
                     {
                         var br = new Bridge { band = b, a = A, b = B, stone = stone, builtLevel = Depth((A + B) * .5f) + .8f };   // set well above the water they built it over
                         bridges.Add(br);
-                        chronicle?.Invoke($"The {b.name} built a {(stone ? "stone" : "timber")} bridge over the water near {Names.Place(land, land.Index((A + B) * .5f)).ToLowerInvariant()}");
+                        Say($"The {b.name} built a {(stone ? "stone" : "timber")} bridge over the river near {Names.Place(land, land.Index((A + B) * .5f)).ToLowerInvariant()}", (A + B) * .5f);
                     } });
                     return;
                 }
@@ -112,6 +119,52 @@ namespace Terrarium
         }
 
         float Depth(Vector2 cell) => land.water[land.Index(cell)];
+
+        // ---------------------------------------------------------------- roads over the bridges
+        /// <summary>The bridge a person takes from home to work, if the way crosses a river and a bridge of
+        /// their people is not far out of the way. Worked out again only when the person's work site changes.</summary>
+        public Bridge Route(Person p, Band b, Vector2 home, Vector2 site, out bool reversed)
+        {
+            reversed = p.viaRev;
+            if ((p.viaFor - site).sqrMagnitude < .01f && (p.via == null || !p.via.gone)) return p.via;
+            p.viaFor = site; p.via = null;
+            float direct = Vector2.Distance(home, site);
+            if (direct < 8 || bridges.Count == 0) return null;
+            Bridge best = null; float bestLen = 1e9f; bool rev = false;
+            foreach (var br in bridges)
+            {
+                if (br.gone || br.band.tribe != b.tribe && !Rel(b.tribe, br.band.tribe).trading) continue;
+                var mid = (br.a + br.b) * .5f;
+                if (DistToSeg(mid, home, site) > direct * .45f + 12) continue;
+                float l0 = Vector2.Distance(home, br.a) + Vector2.Distance(br.a, br.b) + Vector2.Distance(br.b, site);
+                float l1 = Vector2.Distance(home, br.b) + Vector2.Distance(br.b, br.a) + Vector2.Distance(br.a, site);
+                float l = Mathf.Min(l0, l1);
+                if (l < direct * 1.6f + 20 && l < bestLen) { bestLen = l; best = br; rev = l1 < l0; }
+            }
+            if (best == null || WaterRuns(home, site).Count == 0) return null;   // only when the straight way would mean wading
+            p.via = best; p.viaRev = rev; reversed = rev;
+            return best;
+        }
+
+        /// <summary>A point along the way from home to work: over the bridge when there is one.</summary>
+        public Vector2 Along(Vector2 home, Vector2 site, Bridge via, bool rev, float f)
+        {
+            if (via == null) return Vector2.Lerp(home, site, f);
+            Vector2 p1 = rev ? via.b : via.a, p2 = rev ? via.a : via.b;
+            float l0 = Vector2.Distance(home, p1), l1 = Vector2.Distance(p1, p2), l2 = Vector2.Distance(p2, site), L = l0 + l1 + l2, d = f * L;
+            if (d <= l0) return Vector2.Lerp(home, p1, l0 > 0 ? d / l0 : 1);
+            d -= l0; if (d <= l1) return Vector2.Lerp(p1, p2, l1 > 0 ? d / l1 : 1);
+            d -= l1; return Vector2.Lerp(p2, site, l2 > 0 ? d / l2 : 1);
+        }
+
+        /// <summary>Wears the path a person takes to work: over the bridge if the way crosses the river.</summary>
+        void WalkTo(Band b, Person p, Vector2 home, Vector2 site, float amount)
+        {
+            var via = Route(p, b, home, site, out bool rev);
+            if (via == null) { st.Walk(home, site, amount); return; }
+            Vector2 p1 = rev ? via.b : via.a, p2 = rev ? via.a : via.b;
+            st.Walk(home, p1, amount); st.Walk(p2, site, amount);
+        }
 
         /// <summary>Daily: a flood well above what the bridge was built for, for days, takes a timber bridge.</summary>
         void Floods()
@@ -121,10 +174,10 @@ namespace Terrarium
                 if (br.gone) continue;
                 float d = Depth((br.a + br.b) * .5f);
                 br.floodDays = d > br.builtLevel + 1f ? br.floodDays + 1 : 0;
-                if (br.floodDays > (br.stone ? 20 : 3) && R() < (br.stone ? .1f : .35f))
+                if (br.floodDays > (br.stone ? 20 : 6) && R() < (br.stone ? .1f : .2f))
                 {
                     br.gone = true;
-                    chronicle?.Invoke($"The flood carried away the {(br.stone ? "stone" : "timber")} bridge of the {br.band.name}");
+                    Say($"The flood carried away the {(br.stone ? "stone" : "timber")} bridge of the {br.band.name}", (br.a + br.b) * .5f);
                 }
             }
             bridges.RemoveAll(x => x.gone);
@@ -155,7 +208,7 @@ namespace Terrarium
             void Want(BuildingType k, float labour, string news)
             {
                 var bl = PlaceBuilding(b, k, null); if (bl == null) return;
-                b.projects.Add(new Project { what = Label(k), labour = labour, site = bl.pos, done = () => { Finish(b, bl); chronicle?.Invoke(news); } });
+                b.projects.Add(new Project { what = Label(k), labour = labour, site = bl.pos, done = () => { Finish(b, bl); Say(news, bl.pos); } });
             }
             if ((t.techs & Tech.Pottery) != 0 && !Has(BuildingType.Kiln) && b.Count > 14) Want(BuildingType.Kiln, 25, $"The {b.name} built a pottery kiln");
             else if ((t.techs & (Tech.Copper | Tech.Bronze | Tech.Iron)) != 0 && !Has(BuildingType.Smithy) && b.Count > 14) Want(BuildingType.Smithy, 40, $"The {b.name} built a smithy");
@@ -185,6 +238,7 @@ namespace Terrarium
                 if (b.sickDays == 0)
                 {
                     b.immuneUntil = day + 365 * 4;
+                    if (b.feverDead >= 2) Hist(t, $"A fever at {b.name} killed {b.feverDead}");
                     chronicle?.Invoke(b.feverDead > 0 ? $"The fever has passed from the {b.name}; {b.feverDead} died of it" : $"The fever has passed from the {b.name}");
                     b.feverDead = 0;
                 }

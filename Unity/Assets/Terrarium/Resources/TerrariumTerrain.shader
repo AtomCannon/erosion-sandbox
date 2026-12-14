@@ -183,6 +183,26 @@ Shader "Terrarium/Terrain"
                     col = lerp(gm, lerp(gm, float3(0.9, 0.9, 0.88), 0.55), cover * (ore.x > 0 ? 0.4 : 1));
                     col = lerp(col, float3(0.40, 0.62, 0.80), smoothstep(0.05, 0.6, dw));
                 }
+                if (_TMapView > 1.5 && _TGeoView < 0.5)
+                {
+                    // soil and forest maps in flat colours; water stays blue
+                    float4 so = _TO.SampleLevel(sampler_linear_clamp, guv, 0);
+                    float trees = pv.z + pv.w;
+                    float3 mc;
+                    if (_TMapView < 2.5) mc = rampPH(so.z);
+                    else if (_TMapView < 3.5) mc = rampFert(saturate(so.y) * (0.55 + 0.45 * saturate(so.x)));
+                    else if (_TMapView < 4.5) mc = trees > 0.12 ? rampAge(so.w / 300) : float3(0.72, 0.72, 0.70);
+                    else
+                    {
+                        // which plants rule the ground: grass, scrub, broadleaf or conifer woods; bare rock and sand grey
+                        float4 w4 = float4(pv.x, pv.y, pv.z, pv.w); float tot = w4.x + w4.y + w4.z + w4.w;
+                        float3 bare = float3(0.70, 0.68, 0.64);
+                        float3 mix = (w4.x * float3(0.85, 0.85, 0.40) + w4.y * float3(0.62, 0.55, 0.25) + w4.z * float3(0.35, 0.75, 0.30) + w4.w * float3(0.08, 0.40, 0.38)) / max(tot, 1e-3);
+                        mc = lerp(bare, mix, smoothstep(0.05, 0.35, tot));
+                    }
+                    mc *= 0.88 + 0.12 * nz;
+                    col = lerp(mc, float3(0.40, 0.62, 0.80), smoothstep(0.05, 0.6, dw));
+                }
                 if (_TCivView > 0.5)
                 {
                     // a map of peoples: the land a little faded, each people's ground in its colour, borders drawn

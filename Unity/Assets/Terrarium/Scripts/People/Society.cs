@@ -20,6 +20,7 @@ namespace Terrarium
         public Journey trip;               // away from home: trading, carrying, raiding
         public Tech knows; public bool taught;   // crafts this person knows; whether they have learned their household's yet
         public Vector2 jitter;             // where around the camp this person sits
+        public Bridge via; public Vector2 viaFor = new Vector2(-1, -1); public bool viaRev;   // the bridge on the way to work
         public bool alive = true;
         public bool Child => age < 14;
         public bool Elder => age >= 55;
@@ -59,6 +60,8 @@ namespace Terrarium
         public readonly List<WallPiece> walls = new List<WallPiece>();
         public readonly List<Tower> towers = new List<Tower>();
         public float wallRadius; public int raidsSuffered, raidsLost, wetDays;
+        public int founded;                // day the band or village began
+        public readonly List<int> popHist = new List<int>();   // people, month by month
         public readonly Dictionary<int, int> crossings = new Dictionary<int, int>();   // stream crossings noticed, and when
         public int sickDays, feverDead, immuneUntil;   // a fever running through the village, its toll, and how long survivors resist it
         public WallKind wallLevelBefore;   // while a wider ring is being built, the old one still stands
@@ -77,6 +80,8 @@ namespace Terrarium
         public int oreNews;                // ores whose first find has been told
         public readonly Dictionary<int, Find> finds = new Dictionary<int, Find>();   // what they have found, or looked for in vain, by land block
         public readonly float[] traits = new float[7];
+        public readonly Culture culture = new Culture();
+        public readonly List<int> popHist = new List<int>();   // people, month by month
         public readonly List<Band> bands = new List<Band>();
         public bool[] known;               // blocks someone has seen
         public float[] floods;             // blocks where floods drove the tribe out
@@ -140,6 +145,7 @@ namespace Terrarium
                 taken.Add(home);
                 Reveal(tr, land.Index(home), BlocksFor(7000));
                 tribes.Add(tr);
+                int homeBlock = land.Index(home);
                 for (int b = 0; b < 2; b++)
                 {
                     var band = new Band { tribe = tr };
@@ -152,6 +158,7 @@ namespace Terrarium
                     foreach (var p in band.People()) p.pos = band.camp + p.jitter;
                     band.food = band.Count * 45;   // what is left of the winter stores
                     tr.bands.Add(band);
+                    if (b == 1) BeginCulture(tr, homeBlock);
                     if (tr.farming) { Settle(tr, band, at, true); band.food = band.Count * 170; foreach (var p in band.People()) if (p.age >= 12) p.knows |= Tech.Pottery; tr.techs |= Tech.Pottery; }   // last year's grain, to see them to harvest
                 }
             }
@@ -270,6 +277,7 @@ namespace Terrarium
             if (day % 365 == 180) SpreadFarming(day);
             UpdateKnowledge();
             if (day % 365 == 200) foreach (var t in tribes) Discover(t);
+            if (day % 30 == 17) foreach (var t in tribes) CultureMonth(t, day);
         }
 
         /// <summary>Kin look after kin: a band with food to spare carries some to a band of the same people that is going hungry.</summary>
@@ -442,7 +450,7 @@ namespace Terrarium
             float gathered = 0, fished = 0, hunted = 0, sk = 0;
             foreach (var p in workers)
             {
-                if (b.settled && st != null && p.work != Work.Camp && p.work != Work.Hunt) st.Walk(HomeOf(b, p), p.site, .06f);
+                if (b.settled && st != null && p.work != Work.Camp && p.work != Work.Hunt) WalkTo(b, p, HomeOf(b, p), p.site, .06f);
                 float k = (.5f + p.skill) * ind * (p.age < 14 ? .5f : 1) * (.7f + .6f * R()) * (.35f + .65f * p.health) * tf;
                 switch (p.work)
                 {
@@ -499,7 +507,7 @@ namespace Terrarium
                 int to = BestCamp(t, b, here, BlocksFor(12000), BlocksFor(3500));
                 if (to >= 0)
                 {
-                    var nb = new Band { tribe = t, campSince = day };
+                    var nb = new Band { tribe = t, campSince = day, founded = day };
                     int half = b.households.Count / 2;
                     for (int k = 0; k < half; k++) { var h = b.households[b.households.Count - 1]; b.households.RemoveAt(b.households.Count - 1); nb.households.Add(h); }
                     float share = b.food * half / (b.households.Count + half); b.food -= share; nb.food = share;
@@ -670,7 +678,9 @@ namespace Terrarium
                         Vector2 site = p.work == Work.Hunt && p.quarry != null ? p.quarry.pos + p.jitter * 3 : p.work == Work.Fish ? p.site + p.jitter * .2f : p.site + p.jitter;   // a boat stays on its water
                         // out after dawn, at work through the day, home by dusk
                         float go = Mathf.Clamp01((dayFrac - .26f) / .12f), back = Mathf.Clamp01((dayFrac - .7f) / .12f);
-                        want = Vector2.Lerp(home, site, Mathf.SmoothStep(0, 1, go) * (1 - Mathf.SmoothStep(0, 1, back)));
+                        float f = Mathf.SmoothStep(0, 1, go) * (1 - Mathf.SmoothStep(0, 1, back));
+                        var via = p.work != Work.Hunt ? Route(p, b, home, p.site, out bool rev) : null;
+                        want = Along(home, site, via, p.viaRev, f);
                     }
                     else if (p.Child && dayFrac > .3f && dayFrac < .75f)
                         want = home + new Vector2(Mathf.Sin(dayFrac * 40 + p.id), Mathf.Cos(dayFrac * 33 + p.id * 1.7f)) * 6;

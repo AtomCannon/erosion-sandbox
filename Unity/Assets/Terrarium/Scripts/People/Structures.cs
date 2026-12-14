@@ -44,6 +44,7 @@ namespace Terrarium
         public float Fert(int i) => plan == null ? .5f : plan[i * 4 + 1] / 255f;
         public float Aspect(int i) => plan == null ? 0 : plan[i * 4 + 2] / 255f * 6.2831853f;   // direction the ground rises
         public bool Water(int i) => plan != null && plan[i * 4 + 3] > 250;
+        public bool Flowing(int i) => plan != null && plan[i * 4 + 3] == 255;   // a river or stream, not still water
         public float Woods(int i) => plan == null ? 0 : Mathf.Min(plan[i * 4 + 3] / 255f, .8f) / .8f;
 
         public void SetKind(int i, Ground g, int field = 0)

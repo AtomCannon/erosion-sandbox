@@ -99,6 +99,11 @@ namespace Terrarium
         {
             bool winter = phase > .75f, birth = phase > .2f && phase < .2f + 1f / 365f;
             int G = land.G;
+            // the land carries only so many: red deer about 15 a km² in good mixed country, ibex about 4.
+            // Crowding cuts the calf crop, and past the limit hunger and disease take the surplus.
+            float km2 = (float)N * N * 36f / 1e6f;
+            float crowdDeer = Count(Species.Deer) / Mathf.Max(1, km2 * 15f * MeanForage() / .5f);
+            float crowdIbex = Count(Species.Ibex) / Mathf.Max(1, km2 * 4f);
             var wolvesToAdd = new List<Herd>();
             for (int k = herds.Count - 1; k >= 0; k--)
             {
@@ -128,9 +133,12 @@ namespace Terrarium
                 float fed = need > 0 ? got / need : 1;
                 h.energy = Mathf.Clamp01(h.energy + .05f * (fed - .45f) - (winter ? .008f * land.snow[here] : 0));
                 // hunger and cold kill the weak
-                if (h.energy < .25f && rng.Next() < .1f) h.count -= Mathf.Max(1, Mathf.RoundToInt(h.count * .03f));
-                if (rng.Next() < .0003f * h.count) h.count--;   // old age, accidents: about one in ten a year
-                if (birth) h.count += Mathf.RoundToInt(h.count * (h.species == Species.Deer ? .38f : .3f) * Mathf.Clamp01(h.energy * 1.3f));
+                float crowd = h.species == Species.Deer ? crowdDeer : crowdIbex;
+                if (h.energy < .3f && rng.Next() < .25f) h.count -= Mathf.Max(1, Mathf.RoundToInt(h.count * .03f));
+                if (rng.Next() < .0003f * h.count * (1 + 3 * Mathf.Max(0, crowd - 1))) h.count--;   // old age, accidents, disease: about one in ten a year, more when crowded
+                if (crowd > 1.2f && rng.Next() < .02f * (crowd - 1.2f)) h.count -= Mathf.Max(1, Mathf.RoundToInt(h.count * .1f));   // a hard spell thins an overcrowded herd
+                // the calves: crowding and a poor summer mean fewer
+                if (birth) h.count += Mathf.RoundToInt(h.count * (h.species == Species.Deer ? .32f : .25f) * Mathf.Clamp01(h.energy * 1.3f) * Mathf.Clamp01(1.25f - crowd));
                 // big herds split
                 if (h.count > (h.species == Species.Deer ? 32 : 20))
                 {
@@ -143,10 +151,23 @@ namespace Terrarium
             // newcomers wander in from the wider land when numbers run low
             if (phase > .3f && phase < .3f + 1f / 365f)
             {
-                float km2 = (float)N * N * 36f / 1e6f;
                 if (Count(Species.Deer) < km2 * 2) { int i = EdgeBlock(); if (i >= 0) { Spawn(Species.Deer, land.Center(i), 8); chronicle?.Invoke("Red deer wandered in from beyond the hills"); } }
                 if (Count(Species.Wolf) < 3 && rng.Next() < .5f) { int i = EdgeBlock(); if (i >= 0) { Spawn(Species.Wolf, land.Center(i), 3); chronicle?.Invoke("A wolf pack came over the passes"); } }
             }
+        }
+
+        float meanForage = -1; int meanForageDay;
+        float MeanForage()
+        {
+            // the land's grazing, averaged now and then (cheap enough every 30 days)
+            // a year-long running mean, so the lean months of winter do not count as a famine
+            if (meanForage < 0 || ++meanForageDay % 30 == 0)
+            {
+                double f = 0; for (int i = 0; i < land.forage.Length; i++) f += land.forage[i];
+                float now = (float)(f / land.forage.Length);
+                meanForage = meanForage < 0 ? .5f : meanForage + (now - meanForage) * .08f;
+            }
+            return Mathf.Clamp(meanForage, .3f, .8f);
         }
 
         int EdgeBlock()

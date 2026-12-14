@@ -79,7 +79,7 @@ namespace Terrarium
                 {
                     tw.stone = stone; b.towers.Add(tw);
                     st?.SetKind(st.Cell(tw.pos), Ground.Floor);
-                    chronicle?.Invoke($"The {b.name} built a {(stone ? "stone tower" : "watchtower")} on {Names.Place(land, land.Index(tw.pos)).ToLowerInvariant()}");
+                    Say($"The {b.name} built a {(stone ? "stone tower" : "watchtower")} on {Names.Place(land, land.Index(tw.pos)).ToLowerInvariant()}", tw.pos);
                 } });
             }
         }
@@ -222,6 +222,8 @@ namespace Terrarium
                 to.name = BandName(winner, to, land.Index(to.camp));
                 foreach (var p in to.People()) p.knows |= winner.techs;
                 loser.T_Add(Trait.Caution, .1f); loser.T_Add(Trait.Aggression, -.05f);
+                Hist(loser, $"Beaten in war, the village at {Names.Place(land, land.Index(to.camp)).ToLowerInvariant()} submitted to the {winner.name}");
+                Hist(winner, $"The village of the {loser.name} at {Names.Place(land, land.Index(to.camp)).ToLowerInvariant()} submitted to them");
                 chronicle?.Invoke($"Beaten in war, the village of the {loser.name} at {Names.Place(land, land.Index(to.camp)).ToLowerInvariant()} has submitted to the {winner.name}");
                 if (loser.bands.Count == 0) { r.war = false; }
             }

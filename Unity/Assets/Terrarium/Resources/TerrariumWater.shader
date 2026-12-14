@@ -115,6 +115,29 @@ Shader "Terrarium/Water"
                     float3 icol = lerp(clear, white, max(snowOn, 0.25)) * (1 - cr * 0.6) + float3(0.9, 0.95, 1) * spc * 0.5;
                     col = lerp(col, icol, ic * 0.9); al = lerp(al, 0.9, ic);
                 }
+                if (_TWaterView > 0.5)
+                {
+                    float spd = length(i.vel) * 6.0;                       // cells per second to metres per second
+                    float3 vc;
+                    if (_TWaterView < 1.5)
+                    {
+                        // flow: colour by speed, with dashes that run downstream
+                        vc = rampFlow(spd / 3.0);
+                        float2 dir = spd > 0.02 ? normalize(i.vel) : float2(0, 0), perp = float2(-dir.y, dir.x);
+                        float lane = smoothstep(0.32, 0.42, abs(frac(dot(xz, perp) * 0.35) - 0.5));
+                        float dash = smoothstep(0.55, 0.75, frac(dot(xz, dir) * 0.18 - _TRT * (0.4 + spd * 0.5)));
+                        vc = lerp(vc, float3(1, 1, 1), (1 - lane) * dash * smoothstep(0.03, 0.2, spd) * 0.75);
+                    }
+                    else
+                    {
+                        // temperature: the air at this height, colder where meltwater runs fast, steadier in deep lakes
+                        float tC = _TTempSea - 0.0065 * (i.wpos.y / _TVEX - _TSea) - 2.5 * saturate(spd / 1.5);
+                        tC = lerp(tC, 6.0, saturate((vD - 4) / 20) * 0.6);
+                        tC = max(tC, 0);
+                        vc = rampTemp(tC / 27.0);
+                    }
+                    col = vc * (0.85 + 0.15 * sh); al = max(al, 0.9);
+                }
                 col *= 0.82 + 0.18 * _TLight;
                 col += _TFlash * 0.6;
                 col = tmarks(col, xz);

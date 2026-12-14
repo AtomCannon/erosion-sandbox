@@ -15,13 +15,20 @@ namespace Terrarium
     public sealed class CivOverlay : MonoBehaviour
     {
         public bool visible;
-        bool wasVisible, cloudsBefore = true;
+        // layers of the view, each one can be switched off
+        public bool showNames = true, showRelations = true, showJourneys = true, showFinds = true, showDefences = true,
+                    showCommerce = true, showFever = true, showFaith = true, showCards = true;
+        public int colourBy;   // the land tinted by 0 people, 1 faith, 2 age (technology), 3 not at all
+        public System.Action<Tribe> onProfile;   // "Profile" on a people's card
+        public Rect PanelRect => visible && showCards && life && life.Ready ? panelRect : default;
+        bool wasVisible, cloudsBefore = true; int shownColour = -1;
 
         PeopleWorld life; TerrariumSim sim;
         Texture2D colTex, fieldTex; int shownVersion = -1;
         Material lineMat;
         readonly Vector4[] tribeCols = new Vector4[16];
-        GUIStyle nameTag, tagSmall, cardHead, cardText, box, relWord;
+        GUIStyle nameTag, tagSmall, cardHead, cardText, box, relWord, linkBtn;
+        Vector2 cardScroll;
         Rect panelRect;
 
         static readonly Color Trade = new Color(1f, .80f, .30f), Kin = new Color(.55f, .92f, .58f), Beg = new Color(.86f, .86f, .72f), War = new Color(1f, .26f, .20f);
@@ -53,16 +60,16 @@ namespace Terrarium
                 wasVisible = visible;
             }
             bool on = visible && life && life.Ready && life.Society?.terrOwner != null;
-            Shader.SetGlobalFloat("_TCivView", on ? 1 : 0);
+            Shader.SetGlobalFloat("_TCivView", on && colourBy != 3 ? 1 : 0);
             if (!on) return;
             var soc = life.Society;
-            if (soc.territoryVersion != shownVersion) Upload(soc);
+            if (soc.territoryVersion != shownVersion || colourBy != shownColour || (colourBy > 0 && Time.frameCount % 120 == 0)) Upload(soc);
         }
 
         // ---------------------------------------------------------------- the territory map
         void Upload(Society soc)
         {
-            shownVersion = soc.territoryVersion;
+            shownVersion = soc.territoryVersion; shownColour = colourBy;
             int G = life.Land.G, n = G * G;
             if (colTex == null || colTex.width != G)
             {
@@ -70,7 +77,7 @@ namespace Terrarium
                 colTex = new Texture2D(G, G, TextureFormat.RGBA32, false, true) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave };
                 fieldTex = new Texture2D(G, G, TextureFormat.RGBA32, false, true) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave };
             }
-            var byId = new Color[64]; foreach (var t in soc.tribes) byId[t.id & 63] = t.color;
+            var byId = new Color[64]; foreach (var t in soc.tribes) byId[t.id & 63] = colourBy == 1 ? FaithColor(t.culture.faith) : colourBy == 2 ? EraColor(t) : t.color;
             var a = new Color32[n]; var b = new Color32[n];
             for (int i = 0; i < n; i++)
             {
@@ -122,7 +129,7 @@ namespace Terrarium
             GL.Begin(GL.TRIANGLES);
 
             // how peoples stand: a line between their largest settlements
-            foreach (var r in soc.Relations)
+            if (showRelations) foreach (var r in soc.Relations)
             {
                 if (!r.met || r.a.bands.Count == 0 || r.b.bands.Count == 0) continue;
                 Band ba = Largest(r.a), bb = Largest(r.b);
@@ -136,7 +143,7 @@ namespace Terrarium
             }
 
             // journeys: an arc from home to where they are going, with the party as a dot
-            foreach (var j in soc.journeys)
+            if (showJourneys) foreach (var j in soc.journeys)
             {
                 float end = j.start + j.days, fade = 1 - Mathf.Clamp01((soc.Now - end) / 4f);
                 if (fade <= 0) continue;
@@ -155,7 +162,7 @@ namespace Terrarium
             }
 
             // what each people has found: ore as small triangles in its colour, mines ringed, empty test pits as grey specks
-            foreach (var t in soc.tribes)
+            if (showFinds) foreach (var t in soc.tribes)
                 foreach (var f in t.finds.Values)
                 {
                     if (!Screen(cam, World(life.Land.Center(f.block), 1), out var fp)) continue;
@@ -167,8 +174,8 @@ namespace Terrarium
                 }
 
             // bridges: a short bar across the water, timber brown or stone grey
-            foreach (var br in soc.bridges)
-                if (Screen(cam, World(br.a, 1), out var ba2) && Screen(cam, World(br.b, 1), out var bb2))
+            if (showCommerce) foreach (var br in soc.bridges)
+                if (!br.gone && Screen(cam, World(br.a, 1), out var ba2) && Screen(cam, World(br.b, 1), out var bb2))
                 {
                     var mid = (ba2 + bb2) * .5f; var dir = bb2 - ba2; if (dir.sqrMagnitude < 36 * px * px) dir = dir.normalized * 6 * px;
                     Seg2(mid - dir * .5f, mid + dir * .5f, 4.2f * px, new Color(0, 0, 0, .6f));
@@ -182,22 +189,37 @@ namespace Terrarium
                     if (!Screen(cam, World(b.camp, 1), out var sp)) continue;
                     float r = (4.5f + 1.4f * Mathf.Sqrt(b.Count)) * px;
                     var c = t.color; c.a = 1;
-                    if (b.settled && b.WallLevel != WallKind.None)
+                    if (showFaith)
+                        foreach (var bl in b.buildings)
+                            if (bl.type == BuildingType.Monument && bl.built && Screen(cam, World(bl.pos, 1), out var mpos))
+                            {
+                                var mc = bl.material == "gold" ? new Color(1f, .82f, .2f) : bl.material == "bronze" ? new Color(.85f, .55f, .25f) : bl.material == "copper" ? new Color(.30f, .80f, .60f) : new Color(.92f, .90f, .84f);
+                                Star(mpos, 6.5f * px, new Color(0, 0, 0, .6f)); Star(mpos, 4.8f * px, mc);
+                            }
+                    if (showDefences && b.settled && b.WallLevel != WallKind.None)
                     {
                         // walled: a heavier ring, stone light grey, timber brown
                         var wk = b.WallLevel; var wcol = wk == WallKind.Stone ? new Color(.85f, .85f, .82f) : wk == WallKind.Palisade ? new Color(.72f, .55f, .36f) : new Color(.55f, .48f, .38f);
                         Ring(sp, r + 6 * px, (wk == WallKind.Stone ? 3 : 2) * px, new Color(0, 0, 0, .55f)); Ring(sp, r + 6 * px, (wk == WallKind.Stone ? 2.2f : 1.4f) * px, wcol);
                     }
-                    foreach (var tw in b.towers) if (Screen(cam, World(tw.pos, 1), out var tp)) { Disc(tp, 3.2f * px, new Color(0, 0, 0, .6f)); Disc(tp, 2.2f * px, tw.stone ? new Color(.85f, .85f, .82f) : new Color(.72f, .55f, .36f)); }
-                    if (b.sickDays > 0) { var fc = Fever; fc.a = .55f + .35f * Mathf.Sin(Time.unscaledTime * 3); Ring(sp, r + 11 * px, 2.2f * px, fc); }
+                    if (showDefences) foreach (var tw in b.towers) if (Screen(cam, World(tw.pos, 1), out var tp)) { Disc(tp, 3.2f * px, new Color(0, 0, 0, .6f)); Disc(tp, 2.2f * px, tw.stone ? new Color(.85f, .85f, .82f) : new Color(.72f, .55f, .36f)); }
+                    if (showFever && b.sickDays > 0) { var fc = Fever; fc.a = .55f + .35f * Mathf.Sin(Time.unscaledTime * 3); Ring(sp, r + 11 * px, 2.2f * px, fc); }
                     bool market = false; foreach (var bl in b.buildings) if (bl.type == BuildingType.Market && bl.built) market = true;
-                    if (market) { var mp = sp + new Vector2(r + 5 * px, r + 5 * px); Disc(mp, 4.6f * px, new Color(0, 0, 0, .6f)); Disc(mp, 3.4f * px, Trade); }
+                    if (market && showCommerce) { var mp = sp + new Vector2(r + 5 * px, r + 5 * px); Disc(mp, 4.6f * px, new Color(0, 0, 0, .6f)); Disc(mp, 3.4f * px, Trade); }
                     if (b.settled) { Diamond(sp, r + 2 * px, new Color(0, 0, 0, .6f)); Diamond(sp, r, c); Diamond(sp, r * .45f, Color.Lerp(c, Color.white, .6f)); }
                     else { Ring(sp, r + 1.5f * px, 3.5f * px, new Color(0, 0, 0, .55f)); Ring(sp, r, 2.2f * px, c); if (b.moving) Disc(sp, 2 * px, c); }
                 }
             GL.End();
             GL.PopMatrix();
         }
+
+        public static readonly Color[] FaithColors = { new Color(.55f, .85f, .35f), new Color(.40f, .60f, 1f), new Color(.25f, .80f, .90f), new Color(1f, .80f, .25f),
+                                                       new Color(.70f, .50f, .85f), new Color(.20f, .55f, .30f), new Color(.75f, .72f, .68f) };
+        public static Color FaithColor(Faith f) => FaithColors[(int)f];
+        public static readonly string[] AgeNames = { "Foragers", "Early farmers", "Copper Age", "Bronze Age", "Iron Age" };
+        public static readonly Color[] AgeColors = { new Color(.62f, .48f, .32f), new Color(.45f, .78f, .35f), new Color(.20f, .75f, .65f), new Color(.95f, .60f, .20f), new Color(.55f, .62f, .80f) };
+        public static int AgeOf(Tribe t) => (t.techs & Tech.Iron) != 0 ? 4 : (t.techs & Tech.Bronze) != 0 ? 3 : (t.techs & Tech.Copper) != 0 ? 2 : t.farming ? 1 : 0;
+        static Color EraColor(Tribe t) => AgeColors[AgeOf(t)];
 
         static Band Largest(Tribe t) { Band best = t.bands[0]; foreach (var b in t.bands) if (b.Count > best.Count) best = b; return best; }
 
@@ -269,6 +291,13 @@ namespace Terrarium
             1 => new Color(.85f, .85f, .80f), 2 => new Color(.15f, .15f, .17f), 3 => new Color(.75f, .32f, .18f),
             4 => new Color(.25f, .80f, .55f), 5 => new Color(.45f, .50f, .62f), _ => new Color(1f, .82f, .2f)
         };
+        static void Star(Vector2 p, float r, Color c)
+        {
+            // a four-pointed star: a monument
+            Vector2 u = new Vector2(0, r), rt = new Vector2(r, 0), su = new Vector2(0, r * .32f), sr = new Vector2(r * .32f, 0);
+            V(p + u, c); V(p + sr, c); V(p - sr, c); V(p - u, c); V(p - sr, c); V(p + sr, c);
+            V(p + rt, c); V(p + su, c); V(p - su, c); V(p - rt, c); V(p - su, c); V(p + su, c);
+        }
         static void Tri(Vector2 p, float r, Color c)
         {
             V(p + new Vector2(0, r), c); V(p + new Vector2(r * .9f, -r * .6f), c); V(p + new Vector2(-r * .9f, -r * .6f), c);
@@ -291,6 +320,7 @@ namespace Terrarium
             relWord = new GUIStyle(nameTag) { fontSize = 11, alignment = TextAnchor.MiddleCenter };
             cardHead = new GUIStyle { font = f, fontSize = 13, fontStyle = FontStyle.Bold, normal = { textColor = Color.white } };
             cardText = new GUIStyle { font = f, fontSize = 11, wordWrap = true, normal = { textColor = Quiet } };
+            linkBtn = new GUIStyle(cardText) { fontSize = 11, alignment = TextAnchor.MiddleRight, wordWrap = false, normal = { textColor = new Color(.62f, .90f, .92f) }, hover = { textColor = Color.white } };
             box = new GUIStyle { border = new RectOffset(10, 10, 10, 10) };
             box.normal.background = Solid(new Color(.055f, .07f, .085f, .82f));
         }
@@ -334,7 +364,7 @@ namespace Terrarium
             float H = UnityEngine.Screen.height / s;
 
             // settlement names, the biggest first; a name that would sit on another is left off
-            var order = new List<Band>(); foreach (var t in soc.tribes) order.AddRange(t.bands);
+            var order = new List<Band>(); if (showNames) foreach (var t in soc.tribes) order.AddRange(t.bands);
             order.Sort((p, q) => q.Count.CompareTo(p.Count));
             var placed = new List<Rect>();
             foreach (var b in order)
@@ -355,7 +385,7 @@ namespace Terrarium
                     Shadowed(new Rect(x - 110, y + r + 17, 220, 16), what, tagSmall);
                 }
             // what stands between peoples, at the middle of each line
-            foreach (var r in soc.Relations)
+            if (showRelations) foreach (var r in soc.Relations)
             {
                 if (!r.met || r.a.bands.Count == 0 || r.b.bands.Count == 0) continue;
                 Band ba = Largest(r.a), bb = Largest(r.b);
@@ -365,25 +395,32 @@ namespace Terrarium
                 relWord.normal.textColor = o;
             }
 
-            // the peoples' cards, top right
-            float W = UnityEngine.Screen.width / s, pw = 330, lineH = 15;
-            float ph = 34; foreach (var t in soc.tribes) ph += 74 + 16 + lineH * Mathf.Max(1, soc.tribes.Count - 1);
-            ph += 64;
-            ph = Mathf.Min(ph, H - 340);
-            panelRect = new Rect(W - pw - 14, 60, pw, ph);
+            // the peoples' cards, top right, under the chronicle button
+            if (!showCards) { panelRect = default; GUI.matrix = old; return; }
+            float W = UnityEngine.Screen.width / s, pw = 340, lineH = 15;
+            float ph = 30; foreach (var t in soc.tribes) ph += 26 + 30 + 32 + 18 + lineH * Mathf.Max(1, soc.tribes.Count - 1) + 6;
+            ph = Mathf.Min(ph + 34, H - 360);
+            panelRect = new Rect(W - pw - 14, 52, pw, ph);
             GUI.Box(panelRect, GUIContent.none, box);
-            GUILayout.BeginArea(new Rect(panelRect.x + 14, panelRect.y + 10, pw - 28, ph - 16));
+            GUILayout.BeginArea(new Rect(panelRect.x + 14, panelRect.y + 10, pw - 22, ph - 16));
             GUILayout.Label("PEOPLES", new GUIStyle(cardHead) { fontSize = 11, normal = { textColor = new Color(.30f, .76f, .78f) } });
+            cardScroll = GUILayout.BeginScrollView(cardScroll, false, false, GUIStyle.none, GUIStyle.none);
+            float cw = pw - 34;
             foreach (var t in soc.tribes)
             {
                 GUILayout.Space(6);
-                var row = GUILayoutUtility.GetRect(pw - 28, 18);
-                Fill(new Rect(row.x, row.y + 3, 12, 12), t.color);
+                var row = GUILayoutUtility.GetRect(cw, 24);
+                GUI.DrawTexture(new Rect(row.x, row.y + 1, 30, 20), Emblem.Of(t));
                 int villages = 0; foreach (var b in t.bands) if (b.settled) villages++;
-                GUI.Label(new Rect(row.x + 18, row.y, row.width - 18, 18), t.name, cardHead);
-                GUI.Label(new Rect(row.x + 18, row.y + 1, row.width - 18, 18), $"{t.era} · {t.Count} people · {villages} villages, {t.bands.Count - villages} camps", new GUIStyle(cardText) { alignment = TextAnchor.UpperRight });
-                // temperament: seven small bars
-                var tr = GUILayoutUtility.GetRect(pw - 28, 26);
+                GUI.Label(new Rect(row.x + 38, row.y + 2, row.width - 120, 18), t.name, cardHead);
+                if (GUI.Button(new Rect(row.xMax - 72, row.y + 1, 72, 20), "Profile ›", linkBtn)) onProfile?.Invoke(t);
+                var sub = GUILayoutUtility.GetRect(cw, 30);
+                var c = t.culture;
+                string lead = c.leader != null ? $"Led by {c.leader.name}, {c.title}" : "No leader";
+                GUI.Label(new Rect(sub.x, sub.y, sub.width, 15), $"{t.era} · {t.Count} people · {villages} villages, {t.bands.Count - villages} camps", cardText);
+                GUI.Label(new Rect(sub.x, sub.y + 15, sub.width, 15), $"{lead} · worship {Society.FaithNames[(int)c.faith]}", cardText);
+                // temperament: seven small bars, with the number out of 100
+                var tr = GUILayoutUtility.GetRect(cw, 32);
                 float bw = (tr.width - 6 * 4) / 7f;
                 for (int k = 0; k < 7; k++)
                 {
@@ -391,29 +428,32 @@ namespace Terrarium
                     Fill(br, new Color(1, 1, 1, .1f));
                     Fill(new Rect(br.x, br.y, br.width * t.traits[k], br.height), Color.Lerp(t.color, Color.white, .25f));
                     GUI.Label(new Rect(br.x, tr.y, bw + 8, 14), TraitShort[k], new GUIStyle(cardText) { fontSize = 9, wordWrap = false });
+                    GUI.Label(new Rect(br.x, tr.y + 20, bw, 12), Mathf.RoundToInt(t.traits[k] * 100).ToString(), new GUIStyle(cardText) { fontSize = 9, wordWrap = false, normal = { textColor = Ink } });
                 }
                 // know-how and works
                 {
                     var known = new List<string>();
                     for (int bit = 1; bit <= (int)Tech.Boats; bit <<= 1) if (((int)t.techs & bit) != 0) known.Add(Society.TechName((Tech)bit));
+                    if (t.farming) known.Insert(0, "farming");
                     int mines = 0, finds = 0; foreach (var b in t.bands) foreach (var m in b.mines) if (!m.done) mines++;
                     foreach (var f in t.finds.Values) if (f.state == FindState.Confirmed || f.placer) finds++;
                     string kh = (known.Count > 0 ? string.Join(", ", known) : "stone and fire only") + (finds > 0 ? $" · {finds} finds" : "") + (mines > 0 ? $" · {mines} mines" : "");
-                    var kr = GUILayoutUtility.GetRect(pw - 28, 16);
+                    var kr = GUILayoutUtility.GetRect(cw, 16);
                     GUI.Label(kr, kh, new GUIStyle(cardText) { fontSize = 10, wordWrap = false, normal = { textColor = new Color(.80f, .84f, .86f) } });
                 }
                 foreach (var o in soc.tribes)
                 {
                     if (o == t) continue;
                     var r = soc.Rel(t, o);
-                    var lr = GUILayoutUtility.GetRect(pw - 28, lineH);
+                    var lr = GUILayoutUtility.GetRect(cw, lineH);
                     Fill(new Rect(lr.x + 2, lr.y + 5, 6, 6), o.color);
                     GUI.Label(new Rect(lr.x + 14, lr.y, 120, lineH), o.name, cardText);
-                    GUI.Label(new Rect(lr.x + 120, lr.y, lr.width - 120, lineH), StanceWord(r) + (r.war ? $" ({r.dead} dead)" : ""), new GUIStyle(cardText) { normal = { textColor = StanceColor(r) } });
+                    string num = r.met ? $" ({(r.standing >= 0 ? "+" : "")}{Mathf.RoundToInt(r.standing * 100)})" : "";
+                    GUI.Label(new Rect(lr.x + 120, lr.y, lr.width - 120, lineH), StanceWord(r) + num + (r.war ? $", {r.dead} dead" : ""), new GUIStyle(cardText) { normal = { textColor = StanceColor(r) } });
                 }
             }
-            GUILayout.Space(8);
-            GUILayout.Label("Diamonds are villages, rings are camps. Moving arcs are people on the road: gold traders, green carriers of food, pale beggars, red raiders. A ring round a village is its wall (brown timber, grey stone), small dots its towers; a gold dot marks a market, a pulsing yellow-green ring a fever, short bars are bridges. Triangles are ore a people has found (green copper, grey tin, rust iron, gold, white flint, black coal), ringed where it is mined; grey specks are test pits that found nothing. C hides this view.", cardText);
+            GUILayout.EndScrollView();
+            GUILayout.Label("K opens the map key. C hides this view.", cardText);
             GUILayout.EndArea();
             GUI.matrix = old;
         }
