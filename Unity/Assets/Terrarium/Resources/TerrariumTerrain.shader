@@ -1,0 +1,113 @@
+// Layered terrain surface, displaced on the GPU from the simulation textures.
+// Drawn per chunk with a level-of-detail mesh; works in URP and the built-in pipeline.
+Shader "Terrarium/Terrain"
+{
+    SubShader
+    {
+        Tags { "RenderType" = "Opaque" "Queue" = "Geometry" }
+        HLSLINCLUDE
+            #pragma target 4.5
+            #include "UnityCG.cginc"
+            #include "TerrariumCommon.hlsl"
+
+            struct appdata { float3 pos : POSITION; float2 uv : TEXCOORD0; };
+            struct v2f
+            {
+                float4 pos : SV_POSITION;
+                float3 wpos : TEXCOORD0;
+                float3 nor : TEXCOORD1;
+                float4 mat : TEXCOORD2;   // rock, clay, gravel, sand weights
+                float4 misc : TEXCOORD3;  // silt weight, ao, height, snow
+                float3 info : TEXCOORD4;  // veg, wet, water depth
+            };
+
+            float H(int2 q) { return tload(_TD, q).x; }
+
+            v2f vert(appdata v)
+            {
+                v2f o;
+                float stp = _Chunk.z;
+                float2 cell = min(_Chunk.xy + v.pos.xz, _TN - 1);
+                int2 p = int2(cell);
+                float4 a = tload(_TL1, p), b = tload(_TL2, p);
+                float d = tload(_TW, p).x;
+                float h = a.x + a.y + a.z + a.w + b.x;
+                int s = (int)stp;
+                o.nor = normalize(float3((H(p - int2(s, 0)) - H(p + int2(s, 0))) * _TVEX / stp, 2,
+                                         (H(p - int2(0, s)) - H(p + int2(0, s))) * _TVEX / stp));
+                float s4 = smoothstep(0, 0.6, b.x) * 0.85, s3 = smoothstep(0, 0.2, a.w) * (1 - s4), r = 1 - s4 - s3;
+                float s2 = smoothstep(0, 0.2, a.z) * r; r -= s2;
+                float s1 = smoothstep(0, 0.2, a.y) * r; r -= s1;
+                o.mat = float4(max(r, 0), s1, s2, s3);
+                float ao = 0;
+                int2 O8[8] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
+                for (int i = 0; i < 8; i++) ao += max(0, H(p + O8[i] * 3) - h) + 0.5 * max(0, H(p + O8[i] * 9) - h);
+                o.misc = float4(s4, clamp(1 - ao * 0.02, 0.4, 1), h, b.w);
+                o.info = float3(b.y, b.z, d);
+                float3 w = tworld(cell, h);
+                if (v.uv.x > 0.5) w.y -= 2 * stp + 1;   // skirt hides cracks between detail levels
+                o.wpos = w;
+                o.pos = mul(UNITY_MATRIX_VP, float4(w, 1));
+                return o;
+            }
+
+            float caus(float2 p)
+            {
+                p *= 0.55;
+                float a = tnoise(p + float2(_TT * 0.31, _TT * 0.19)), b = tnoise(p * 1.37 - float2(_TT * 0.23, -_TT * 0.29));
+                return pow(1 - abs(a - b), 9);
+            }
+
+            float4 frag(v2f i) : SV_Target
+            {
+                float3 n = normalize(i.nor);
+                float2 xz = i.wpos.xz;
+                float n1 = tnoise(xz * 0.31), n2 = tnoise(xz * 1.6), n3 = tnoise(xz * 7);
+                float nz = n1 * 0.5 + n2 * 0.3 + n3 * 0.2;
+                float3 rock = float3(0.53, 0.48, 0.44) * (0.82 + 0.25 * n2) * (0.92 + 0.08 * sin(i.wpos.y * 0.8 + n1 * 3));
+                float3 clay = float3(0.66, 0.41, 0.30) * (0.9 + 0.2 * nz);
+                float3 grav = lerp(float3(0.46, 0.44, 0.40), float3(0.66, 0.62, 0.55), step(0.55, tnoise(xz * 5.3))) * (0.85 + 0.2 * n3);
+                float3 sand = float3(0.92, 0.80, 0.60) * (0.92 + 0.12 * nz);
+                float3 silt = float3(0.68, 0.58, 0.43) * (0.9 + 0.15 * nz);
+                float3 col = rock * i.mat.x + clay * i.mat.y + grav * i.mat.z + sand * i.mat.w + silt * i.misc.x;
+                float veg = i.info.x;
+                col = lerp(col, _TGrass * (0.75 + 0.45 * nz), smoothstep(0.04, 0.5, veg) * 0.8);
+                col *= 1 - smoothstep(0.3, 1, veg) * 0.25;
+                col *= lerp(1, 0.66, saturate(i.info.y));
+                float hh = i.misc.z;
+                col *= lerp(0.8, 1, smoothstep(_TSea + _TTide - 0.2, _TSea + _TTide + 1.6, hh)) * (0.94 + 0.1 * smoothstep(_TSea + 3, _TSea + 9, hh));
+                float dw = i.info.z;
+                col = lerp(col, float3(0.93, 0.95, 0.98) * (0.92 + 0.08 * n2), smoothstep(0.001, 0.025, i.misc.w + n3 * 0.004) * smoothstep(0.2, 0.6, n.y));
+                col *= lerp(float3(1, 1, 1), float3(0.72, 0.9, 0.93), smoothstep(0, 2.5, dw));
+                float sh = tshade(i.wpos + n * 0.05);
+                float dif = max(dot(n, _TSun), 0);
+                float3 lit = col * (float3(1, 0.92, 0.78) * 1.18 * dif * sh + float3(0.46, 0.58, 0.72) * 0.5 * i.misc.y * (0.6 + 0.4 * n.y) + float3(0.12, 0.09, 0.06) * (1 - n.y));
+                if (dw > 0.02) lit += float3(0.75, 1, 0.95) * caus(xz) * 0.45 * exp(-dw * 0.4) * smoothstep(0.02, 0.15, dw) * sh;
+                lit *= 0.82 + 0.18 * _TLight;
+                lit += col * _TFlash;
+                lit = tmarks(lit, xz);
+                return float4(toOut(lit), 1);
+            }
+        ENDHLSL
+
+        Pass
+        {
+            ZWrite On Cull Back
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            ENDHLSL
+        }
+        // Depth for URP's depth prepass and depth priming
+        Pass
+        {
+            Tags { "LightMode" = "DepthOnly" }
+            ZWrite On ColorMask 0 Cull Back
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment depthFrag
+            float4 depthFrag(v2f i) : SV_Target { return 0; }
+            ENDHLSL
+        }
+    }
+}

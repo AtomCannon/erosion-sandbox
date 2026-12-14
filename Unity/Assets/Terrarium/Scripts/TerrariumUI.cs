@@ -1,0 +1,170 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace Terrarium
+{
+    /// <summary>
+    /// On-screen controls: world setup, time, weather, shaping tools and the hide-UI switch (H).
+    /// The world runs on its own; everything here is optional.
+    /// </summary>
+    [RequireComponent(typeof(TerrariumSim))]
+    public sealed class TerrariumUI : MonoBehaviour
+    {
+        public OrbitCamera orbit;
+        public bool hidden;
+
+        enum Tool { Look, Sand, Clay, Gravel, Dig, Smooth, Water, Spring, Drain }
+        static readonly string[] ToolNames = { "Look", "Sand", "Clay", "Gravel", "Dig", "Smooth", "Water", "Spring", "Drain" };
+        static readonly int[] Sizes = { 512, 1024, 2048 };
+
+        TerrariumSim sim;
+        Tool tool = Tool.Look;
+        float brushSize = 9, strength = .5f, fps = 60;
+        int pendingSize; Scenario pendingScenario;
+        Rect panel, hud;
+        Vector3 hit; bool hasHit;
+        GUIStyle box, label, small, head;
+
+        void OnEnable()
+        {
+            sim = GetComponent<TerrariumSim>();
+            pendingSize = sim.size; pendingScenario = sim.scenario;
+            sim.Generated += () => brushSize = Mathf.Round(9 * Mathf.Sqrt(sim.N / 384f));
+        }
+
+        void Update()
+        {
+            fps = Mathf.Lerp(fps, 1f / Mathf.Max(1e-4f, Time.unscaledDeltaTime), .05f);
+            var k = Keyboard.current; var m = Mouse.current;
+            if (k != null)
+            {
+                if (k.hKey.wasPressedThisFrame) hidden = !hidden;
+                if (k.spaceKey.wasPressedThisFrame) sim.paused = !sim.paused;
+                if (k.leftBracketKey.wasPressedThisFrame) brushSize = Mathf.Max(2, brushSize * .85f);
+                if (k.rightBracketKey.wasPressedThisFrame) brushSize = Mathf.Min(sim.N * .1f, brushSize * 1.18f);
+                for (int i = 0; i < ToolNames.Length && i < 9; i++)
+                    if (k[(Key)((int)Key.Digit1 + i)].wasPressedThisFrame) tool = (Tool)i;
+                if (k.digit0Key.wasPressedThisFrame || k.escapeKey.wasPressedThisFrame) tool = Tool.Look;
+            }
+
+            float s = UiScale;
+            Vector2 mp = m != null ? m.position.ReadValue() : Vector2.zero;
+            Vector2 gp = new Vector2(mp.x, Screen.height - mp.y) / s;
+            bool overUi = !hidden && (panel.Contains(gp) || hud.Contains(gp));
+            if (orbit) orbit.blockMouse = overUi;
+
+            hasHit = false;
+            var cam = orbit ? orbit.GetComponent<Camera>() : Camera.main;
+            if (tool != Tool.Look && cam && m != null && !overUi && sim.Raycast(cam.ScreenPointToRay(mp), out hit))
+            {
+                hasHit = true;
+                float amt = strength * 20f * Time.unscaledDeltaTime;
+                if (m.leftButton.isPressed)
+                {
+                    switch (tool)
+                    {
+                        case Tool.Sand: sim.Brush(0, amt, 3, hit.x, hit.z, brushSize); break;
+                        case Tool.Clay: sim.Brush(0, amt, 1, hit.x, hit.z, brushSize); break;
+                        case Tool.Gravel: sim.Brush(0, amt, 2, hit.x, hit.z, brushSize); break;
+                        case Tool.Dig: sim.Brush(1, amt, 0, hit.x, hit.z, brushSize); break;
+                        case Tool.Smooth: sim.Brush(2, amt, 0, hit.x, hit.z, brushSize); break;
+                        case Tool.Water: sim.Brush(4, amt * .6f, 0, hit.x, hit.z, brushSize); break;
+                    }
+                }
+                if (m.leftButton.wasPressedThisFrame && (tool == Tool.Spring || tool == Tool.Drain))
+                {
+                    float rs = sim.N / 384f, rr = Mathf.Sqrt(rs);
+                    if (!sim.RemoveSpringNear(hit.x, hit.z, 6 * rr))
+                        sim.AddSpring(hit.x, hit.z, 5 * rr, (tool == Tool.Spring ? 30 : -30) * rs);
+                }
+            }
+            float half = sim.N * .5f;
+            Shader.SetGlobalVector("_TBrush", hasHit && tool <= Tool.Water ? new Vector4(hit.x - half, hit.z - half, brushSize, 1) : Vector4.zero);
+        }
+
+        float UiScale => Mathf.Max(1f, Screen.height / 1080f);
+
+        void Styles()
+        {
+            if (box != null) return;
+            var bg = new Texture2D(1, 1); bg.SetPixel(0, 0, new Color(.08f, .07f, .06f, .82f)); bg.Apply();
+            box = new GUIStyle(GUI.skin.box) { normal = { background = bg }, padding = new RectOffset(12, 12, 10, 10) };
+            label = new GUIStyle(GUI.skin.label) { fontSize = 14, normal = { textColor = new Color(.93f, .9f, .84f) } };
+            small = new GUIStyle(label) { fontSize = 12, normal = { textColor = new Color(.72f, .69f, .64f) } };
+            head = new GUIStyle(label) { fontSize = 15, fontStyle = FontStyle.Bold };
+        }
+
+        void OnGUI()
+        {
+            if (hidden) return;
+            Styles();
+            float s = UiScale;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1));
+            float W = Screen.width / s;
+
+            // ---- status bar
+            var cl = sim.Climate;
+            string status = $"Year {cl.Year}   {cl.SeasonName}   {Mathf.RoundToInt(cl.temp)}°C   {cl.WeatherName}   " +
+                            (sim.paused ? "Paused" : $"{sim.stepsPerFrame}x") + $"   {Mathf.RoundToInt(fps)} fps";
+            hud = new Rect(W / 2 - 260, 10, 520, 34);
+            GUI.Box(hud, GUIContent.none, box);
+            GUI.Label(new Rect(hud.x + 14, hud.y + 7, hud.width - 28, 22), status, label);
+
+            // ---- control panel
+            panel = new Rect(12, 12, 280, 600);
+            GUILayout.BeginArea(panel, box);
+            GUILayout.Label("Terrarium", head);
+            GUILayout.Label("Set the conditions and watch. Press H to hide this.", small);
+
+            GUILayout.Space(8);
+            GUILayout.Label("World", head);
+            GUILayout.BeginHorizontal();
+            foreach (var n in Sizes) if (GUILayout.Toggle(pendingSize == n, $"{n}²", "Button")) pendingSize = n;
+            GUILayout.EndHorizontal();
+            for (int i = 0; i < 4; i++)
+                if (GUILayout.Toggle(pendingScenario == (Scenario)i, WorldGen.Name((Scenario)i), "Button")) pendingScenario = (Scenario)i;
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Regenerate")) Regenerate(false);
+            if (GUILayout.Button("New seed")) Regenerate(true);
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(8);
+            GUILayout.Label("Time", head);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(sim.paused ? "Play" : "Pause", GUILayout.Width(70))) sim.paused = !sim.paused;
+            GUILayout.Label($"Speed {sim.stepsPerFrame}", label, GUILayout.Width(80));
+            sim.stepsPerFrame = Mathf.RoundToInt(GUILayout.HorizontalSlider(sim.stepsPerFrame, 1, 48));
+            GUILayout.EndHorizontal();
+            cl.auto = GUILayout.Toggle(cl.auto, " Seasonal weather");
+            Slider("Extra rain", ref sim.extraRain, 0, 1);
+            Slider("Erosion", ref sim.erosion, 0, 3);
+            Slider("Plant growth", ref sim.growth, 0, 3);
+
+            GUILayout.Space(8);
+            GUILayout.Label("Shape the land (optional)", head);
+            int sel = GUILayout.SelectionGrid((int)tool, ToolNames, 3);
+            tool = (Tool)sel;
+            Slider("Brush size", ref brushSize, 2, Mathf.Max(20, sim.N * .1f));
+            Slider("Strength", ref strength, .05f, 1);
+            GUILayout.Label("Right drag turns, middle drag or WASD pans, wheel zooms, P switches perspective.", small);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Hide UI (H)")) hidden = true;
+            GUILayout.EndArea();
+        }
+
+        void Slider(string name, ref float v, float lo, float hi)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(name, label, GUILayout.Width(100));
+            v = GUILayout.HorizontalSlider(v, lo, hi);
+            GUILayout.EndHorizontal();
+        }
+
+        void Regenerate(bool newSeed)
+        {
+            sim.size = pendingSize; sim.scenario = pendingScenario;
+            if (newSeed) sim.seed = Random.Range(1, 999999);
+            sim.Generate();
+        }
+    }
+}

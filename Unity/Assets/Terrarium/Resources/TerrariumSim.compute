@@ -1,0 +1,325 @@
+// Terrarium physical simulation: shallow water (virtual pipes), sediment transport,
+// layered erosion and deposition, thermal slumping, snow and ice.
+// Layers: L1 = rock, clay, gravel, sand. L2 = silt, vegetation, wetness, snow.
+// W = depth, vx, vz, foam. S = fine, sand, gravel suspended, ice. F = outflow flux (W, E, N, S).
+#pragma kernel Flux
+#pragma kernel Water
+#pragma kernel Erode
+#pragma kernel Thermal
+#pragma kernel Brush
+#pragma kernel Derive
+#pragma kernel Eco
+
+int N;
+float uT, uSea, uTide, uWave, uDt, uTemp, uPrecip, uEvap, uKc, uEro, uGrow, uK, uLapse;
+float4 uEdge;          // north, east, south, west: 0 wall, 1 open, 2 sea
+float4 uSrc[8];        // x, z, radius, rate (negative = drain)
+int uNSrc;
+float4 uB;             // brush x, z, radius, amount
+int uMode, uMat;
+int uEcoStep;
+
+Texture2D<float4> L1, L2, W, S, F;
+RWTexture2D<float4> RWF, oL1, oL2, oW, oS, oD, oE;
+
+bool inside(int2 p) { return p.x >= 0 && p.y >= 0 && p.x < N && p.y < N; }
+int2 cl(int2 p) { return clamp(p, int2(0, 0), int2(N - 1, N - 1)); }
+float terr(int2 p) { float4 a = L1[p]; return a.x + a.y + a.z + a.w + L2[p].x; }
+float tLocal(float h) { return uTemp - uLapse * (h - uSea); }   // cooler with height
+float meltOf(float sn, float tl) { return min(sn, uDt * 0.00005 * max(tl, 0.0)); }
+float oceanLevel(int2 p)
+{
+    float s = p.x * 0.7 + p.y * 0.7;
+    return uSea + uTide + uWave * (0.62 * sin(uT * 1.35 - s * 0.06) + 0.38 * sin(uT * 0.77 - s * 0.035 + 1.7));
+}
+float oceanBand(int2 p)
+{
+    float b = 0, n = N - 1;
+    if (uEdge.x > 1.5) b = max(b, 1 - p.y / 5.0);
+    if (uEdge.y > 1.5) b = max(b, 1 - (n - p.x) / 5.0);
+    if (uEdge.z > 1.5) b = max(b, 1 - (n - p.y) / 5.0);
+    if (uEdge.w > 1.5) b = max(b, 1 - p.x / 5.0);
+    return saturate(b);
+}
+
+// ---------------------------------------------------------------- flux
+float fl(float f, float hc, float tc, int2 q, float em, int2 p)
+{
+    float hn = 0;
+    if (inside(q)) hn = terr(q) + W[q].x;
+    else if (em < 0.5) return 0;
+    else if (em < 1.5) hn = tc;
+    else hn = max(oceanLevel(p), tc);
+    return max(0, f + uDt * 9.81 * (hc - hn));
+}
+
+[numthreads(8, 8, 1)]
+void Flux(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy);
+    if (!inside(p)) return;
+    float tc = terr(p); float d = W[p].x; float hc = tc + d;
+    float4 f = RWF[p];
+    f *= saturate(1 - uDt * (0.03 + 0.3 / (d * 4 + 0.25) + 1.2 * S[p].w));
+    float4 nf = float4(fl(f.x, hc, tc, p + int2(-1, 0), uEdge.w, p), fl(f.y, hc, tc, p + int2(1, 0), uEdge.y, p),
+                       fl(f.z, hc, tc, p + int2(0, -1), uEdge.x, p), fl(f.w, hc, tc, p + int2(0, 1), uEdge.z, p));
+    float s = nf.x + nf.y + nf.z + nf.w;
+    if (s > 0) nf *= min(1, d / (s * uDt));
+    RWF[p] = nf;
+}
+
+// ---------------------------------------------------------------- water
+float4 Fat(int2 q) { return inside(q) ? F[q] : float4(0, 0, 0, 0); }
+float3 sedIn(int2 q, float f)
+{
+    if (!inside(q) || f <= 0) return float3(0, 0, 0);
+    return S[q].xyz * min(1, uDt * f / max(W[q].x, 1e-5));
+}
+float foamAt(float2 x)
+{
+    x = clamp(x, float2(0, 0), float2(N - 1, N - 1));
+    int2 i = int2(floor(x)); float2 t = frac(x);
+    float a = W[cl(i)].w, b = W[cl(i + int2(1, 0))].w, c = W[cl(i + int2(0, 1))].w, e = W[cl(i + int2(1, 1))].w;
+    return lerp(lerp(a, b, t.x), lerp(c, e, t.x), t.y);
+}
+
+[numthreads(8, 8, 1)]
+void Water(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy);
+    if (!inside(p)) return;
+    float4 w = W[p]; float d = w.x; float4 f = F[p];
+    int2 pw = p + int2(-1, 0), pe = p + int2(1, 0), pn = p + int2(0, -1), ps = p + int2(0, 1);
+    float4 Fw = Fat(pw), Fe = Fat(pe), Fn = Fat(pn), Fs = Fat(ps);
+    float fin = Fw.y + Fe.x + Fn.w + Fs.z, fout = f.x + f.y + f.z + f.w;
+    float dn = max(0, d + uDt * (fin - fout));
+    float wx = (Fw.y - f.x + f.y - Fe.x) * 0.5, wz = (Fn.w - f.z + f.w - Fs.z) * 0.5;
+    float da = (d + dn) * 0.5;
+    float2 v = float2(wx, wz) / max(da, 0.03);
+    if (da < 0.002) v = float2(0, 0);
+    float sp = length(v); if (sp > 7) { v *= 7 / sp; sp = 7; }
+    float4 S0 = S[p]; float ice = S0.w;
+    float3 sed = S0.xyz * (1 - min(1, uDt * fout / max(d, 1e-5)));
+    sed += sedIn(pw, Fw.y) + sedIn(pe, Fe.x) + sedIn(pn, Fn.w) + sedIn(ps, Fs.z);
+    float foam = foamAt(float2(p) - v * uDt) * (1 - uDt * (0.35 + 0.5 * smoothstep(1, 0.2, sp)));
+    for (int i = 0; i < 8; i++)
+    {
+        if (i >= uNSrc) break;
+        float4 s = uSrc[i];
+        float k = 1 - smoothstep(s.z * 0.45, s.z, length(float2(p) - s.xy));
+        if (k <= 0) continue;
+        if (s.w > 0) { dn += s.w * uDt * k / (1.8 * s.z * s.z); foam += uDt * k * 0.5; }
+        else
+        {
+            float rm = min(dn, -s.w * uDt * k / (1.8 * s.z * s.z) + uDt * k * 0.5);
+            if (dn > 0) sed *= 1 - rm / dn;
+            dn -= rm;
+        }
+    }
+    float tl = tLocal(terr(p));
+    dn += meltOf(L2[p].w, tl) + (tl > 0 ? uPrecip * uDt : 0);
+    dn = max(0, dn - uEvap * uDt);
+    // infiltration: loose sand and gravel soak up rain, clay barely, bare rock and frozen ground not at all
+    {
+        float4 la = L1[p]; float silt = L2[p].x;
+        float inf = silt > 0.01 ? 0.0003 : la.w > 0.01 ? 0.0008 : la.z > 0.01 ? 0.0012 : la.y > 0.01 ? 0.00008 : 0.0;
+        inf *= (tl > 0 ? 1 : 0.1) * (1 - oceanBand(p));
+        dn = max(0, dn - inf * uDt * smoothstep(0.6, 0.05, dn));
+    }
+    float b = oceanBand(p);
+    if (b > 0) { float td = max(0, oceanLevel(p) - terr(p)); dn = lerp(dn, td, b); sed *= 1 - b * 0.25; }
+    float rise = (dn - d) / uDt;
+    foam += uDt * (0.2 * max(0, sp - 2.6) + 1.2 * max(0, rise - 0.5) * step(dn, 1.5) * step(0.05, dn));
+    if (dn < 0.004) foam *= 0.85;
+    foam = clamp(foam, 0, 1.6);
+    if (dn > 0.02) { ice += uDt * 0.006 * max(-tl, 0) * smoothstep(2, 0.3, sp) * (1.15 - ice); ice -= uDt * 0.015 * max(tl, 0); }
+    else ice -= uDt * 0.05;
+    ice = saturate(ice * (1 - b * 0.3));
+    // NaN or infinity guard that survives fast math
+    if ((asuint(dn) & 0x7fffffff) >= 0x7f800000) { dn = 0; v = float2(0, 0); sed = float3(0, 0, 0); }
+    oW[p] = float4(dn, v, foam);
+    oS[p] = float4(max(sed, float3(0, 0, 0)), ice);
+}
+
+// ---------------------------------------------------------------- erosion and deposition
+static const float KE[5] = { 0.003, 0.05, 0.22, 1.0, 0.85 };  // erodibility per layer
+static const float VC[5] = { 2.6, 0.95, 1.05, 0.3, 0.2 };     // critical speed to start eroding
+static const int CLS[5] = { 2, 0, 2, 1, 0 };                   // sediment class produced
+static const float SET[3] = { 0.22, 1.6, 4.5 };                // settling speed per class
+static const float VCC[3] = { 0.12, 0.28, 0.95 };              // speed that keeps the class suspended
+static const int DL[3] = { 4, 3, 2 };                          // layer a class deposits into
+float cap(float sp, float vc, float df, float sl) { return uKc * max(sp - vc, 0) * sp * df * (1 + 2.5 * sl); }
+
+[numthreads(8, 8, 1)]
+void Erode(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy);
+    if (!inside(p)) return;
+    float4 a = L1[p], b = L2[p], w = W[p], Sv = S[p];
+    float m[5] = { a.x, a.y, a.z, a.w, b.x };
+    float h0 = a.x + a.y + a.z + a.w + b.x;
+    float sc[3] = { Sv.x, Sv.y, Sv.z };
+    float veg = b.y, wet = b.z, d = w.x, sp = length(w.yz);
+    float hl = terr(cl(p + int2(-1, 0))), hr = terr(cl(p + int2(1, 0))), hu = terr(cl(p + int2(0, -1))), hd = terr(cl(p + int2(0, 1)));
+    float sl = min(length(float2(hr - hl, hd - hu)) * 0.5, 2);
+    float df = smoothstep(0, 0.07, d) * min(d, 1.2);
+    int ti = 0;
+    for (int i = 4; i >= 1; i--) { if (m[i] > 0.001) { ti = i; break; } }
+    float er = 0, dep = 0;
+    if (d > 0.003)
+    {
+        int c = CLS[ti];
+        float def = cap(sp, VC[ti], df, sl) - sc[c];
+        if (def > 0)
+        {
+            er = min(m[ti], def * min(1, KE[ti] * uEro * uDt * (1 - 0.85 * veg) * (1 - 0.9 * Sv.w) * (b.w > 0.01 ? 0.2 : 1)));
+            m[ti] -= er; sc[c] += er;
+        }
+    }
+    for (int c2 = 0; c2 < 3; c2++)
+    {
+        float ex = d < 0.003 ? sc[c2] : sc[c2] - cap(sp, VCC[c2], df, sl);
+        if (ex > 0)
+        {
+            float q = d < 0.003 ? ex : ex * min(1, SET[c2] * uDt / max(d, 0.15));
+            sc[c2] -= q; m[DL[c2]] += q; dep += q;
+        }
+    }
+    float h = m[0] + m[1] + m[2] + m[3] + m[4];
+    float nv = (L2[cl(p + int2(1, 0))].y + L2[cl(p + int2(-1, 0))].y + L2[cl(p + int2(0, 1))].y + L2[cl(p + int2(0, -1))].y) * 0.25;
+    wet = d > 0.015 ? 1 : max(0, wet - uDt * 0.025);
+    if (d < 0.015 && wet < 0.3 && ti >= 1 && sl < 0.9 && h > uSea + 0.35)
+        veg += uGrow * uDt * (0.00003 + nv * 0.0025) * (1 - veg) * (ti == 2 ? 0.35 : 1);
+    if (d > 0.04) veg -= uDt * 0.05 * min(d, 1);
+    veg -= (er + dep) * 10;
+    float sn = b.w, tl = tLocal(h0);
+    sn -= meltOf(sn, tl);
+    if (tl <= 0 && d < 0.02) sn += uPrecip * uDt;
+    if (d > 0.05) sn = 0;
+    veg = saturate(veg);
+    oL1[p] = float4(m[0], m[1], m[2], m[3]);
+    oL2[p] = float4(m[4], veg, wet, sn);
+    oS[p] = float4(sc[0], sc[1], sc[2], Sv.w);
+}
+
+// ---------------------------------------------------------------- thermal slumping
+static const float TANR[5] = { 99, 1.5, 0.85, 0.68, 0.45 };   // angle of repose (tan) per layer
+struct CellInfo { float h; int t; float th; float tn; };
+CellInfo info(int2 q)
+{
+    float4 a = L1[q], b = L2[q];
+    float m[5] = { a.x, a.y, a.z, a.w, b.x };
+    CellInfo c; c.h = a.x + a.y + a.z + a.w + b.x; c.t = 0;
+    for (int i = 4; i >= 1; i--) { if (m[i] > 0.002) { c.t = i; break; } }
+    c.th = m[c.t];
+    float tn = TANR[c.t]; float d = W[q].x;
+    if (d > 0.05) tn *= 0.8; else if (b.z > 0.5) tn *= 1.15;
+    c.tn = tn + b.y * 0.6;
+    return c;
+}
+float tr(CellInfo a, CellInfo b, float dist) { if (a.t == 0) return 0; return min(a.th * 0.12, max(0, (a.h - b.h) - a.tn * dist) * 0.5 * uK); }
+
+[numthreads(8, 8, 1)]
+void Thermal(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy);
+    if (!inside(p)) return;
+    float4 a = L1[p], b = L2[p];
+    float m[5] = { a.x, a.y, a.z, a.w, b.x };
+    CellInfo c = info(p);
+    for (int j = -1; j <= 1; j++)
+        for (int i = -1; i <= 1; i++)
+        {
+            if (i == 0 && j == 0) continue;
+            int2 q = p + int2(i, j);
+            if (!inside(q)) continue;
+            CellInfo n = info(q);
+            float ds = (i != 0 && j != 0) ? 1.4142 : 1.0;
+            m[c.t] -= tr(c, n, ds);
+            m[n.t] += tr(n, c, ds);
+        }
+    oL1[p] = float4(m[0], m[1], m[2], m[3]);
+    oL2[p] = float4(m[4], b.yzw);
+}
+
+// ---------------------------------------------------------------- brush
+[numthreads(8, 8, 1)]
+void Brush(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy);
+    if (!inside(p)) return;
+    float4 a = L1[p], b = L2[p], w = W[p];
+    float m[5] = { a.x, a.y, a.z, a.w, b.x };
+    float r = length(float2(p) - uB.xy) / uB.z;
+    float amt = uB.w * exp(-3 * r * r) * step(r, 1.3);
+    if (amt > 0)
+    {
+        if (uMode == 0)
+        {
+            m[uMat] += amt; float cv = amt * 0.7;
+            for (int i = 4; i >= 0; i--) { if (i <= uMat) break; float t = min(m[i], cv); m[i] -= t; m[uMat] += t; cv -= t; }
+        }
+        else if (uMode == 1)
+        {
+            float rr = amt;
+            for (int i = 4; i >= 0; i--) { float t = min(m[i], rr); m[i] -= t; rr -= t; }
+        }
+        else if (uMode == 2)
+        {
+            float av = 0;
+            for (int j = -2; j <= 2; j++) for (int i2 = -2; i2 <= 2; i2++) av += terr(cl(p + int2(i2, j)));
+            av /= 25;
+            float h = m[0] + m[1] + m[2] + m[3] + m[4];
+            float dl = (av - h) * min(1, amt * 1.5);
+            int ti = 0;
+            for (int k = 4; k >= 1; k--) { if (m[k] > 0.001) { ti = k; break; } }
+            if (dl > 0) m[ti] += dl;
+            else { float rr = -dl; for (int k2 = 4; k2 >= 0; k2--) { float t = min(m[k2], rr); m[k2] -= t; rr -= t; } }
+        }
+        else if (uMode == 4) w.x += amt;
+        else if (uMode == 5) w.x = max(0, w.x - amt);
+        else if (uMode == 6) b.y = min(1, b.y + amt * 0.5);
+        else if (uMode == 7) b.y = max(0, b.y - amt);
+    }
+    oL1[p] = float4(m[0], m[1], m[2], m[3]);
+    oL2[p] = float4(m[4], b.yzw);
+    oW[p] = w;
+}
+
+// ---------------------------------------------------------------- derived render data
+[numthreads(8, 8, 1)]
+void Derive(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy);
+    if (!inside(p)) return;
+    float h = terr(p); float4 w = W[p]; float4 s = S[p];
+    oD[p] = float4(h, h + w.x, (s.x + s.y * 0.45 + s.z * 0.15) / max(w.x, 0.08), w.w);
+}
+
+// ---------------------------------------------------------------- ecology summary for agents
+// One texel per uEcoStep x uEcoStep block: mean height, mean water depth,
+// vegetation (or turbidity under water), top material + snow/ice cover fraction.
+[numthreads(8, 8, 1)]
+void Eco(uint3 id : SV_DispatchThreadID)
+{
+    int G = N / uEcoStep;
+    int2 g = int2(id.xy);
+    if (g.x >= G || g.y >= G) return;
+    float hs = 0, ds = 0, vs = 0, ts = 0; float cover = 0; int cnt = 0;
+    int stride = max(1, uEcoStep / 2);
+    for (int j = 0; j < uEcoStep; j += stride)
+        for (int i = 0; i < uEcoStep; i += stride)
+        {
+            int2 p = g * uEcoStep + int2(i, j);
+            float4 a = L1[p], b = L2[p], w = W[p], s = S[p];
+            hs += a.x + a.y + a.z + a.w + b.x; ds += w.x; vs += b.y;
+            ts += (s.x + s.y * 0.45 + s.z * 0.15) / max(w.x, 0.08);
+            cover = max(cover, max(b.w * 25, s.w));
+            cnt++;
+        }
+    int2 c = g * uEcoStep + uEcoStep / 2;
+    float4 a = L1[c], b = L2[c];
+    int ti = 0; if (b.x > 0.01) ti = 4; else if (a.w > 0.01) ti = 3; else if (a.z > 0.01) ti = 2; else if (a.y > 0.01) ti = 1;
+    float d = ds / cnt;
+    oE[g] = float4(hs / cnt, d, d > 0.05 ? ts / cnt : vs / cnt, ti + min(0.99, cover));
+}
