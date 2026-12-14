@@ -295,7 +295,7 @@ namespace Terrarium
                         float yaw = H01(p.id, 3) * 6.283f;
                         if (p.work != Work.Camp) { var w = (p.work == Work.Hunt && p.quarry != null ? p.quarry.pos : p.site) - p.pos; if (w.sqrMagnitude > 1) yaw = Mathf.Atan2(w.x, w.y); }
                         // on the water: in a boat, on a bridge, or wading
-                        float flag = 3;
+                        float flag = 3; var at = p.pos;
                         int onBridge = p.work == Work.Fish ? -1 : Society.BridgeAt(p.pos);
                         if (onBridge >= 0 && onBridge < 64) flag = 10 + onBridge;                       // walking over the deck
                         else if (p.work == Work.Fish && (p.knows & Tech.Boats) != 0 && Structures.Water(Structures.Cell(p.pos)))
@@ -304,19 +304,26 @@ namespace Terrarium
                             int cr = Mathf.Min(2, Society.Craft(b.tribe));   // fishermen use the smaller boats
                             boats.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, yaw + 1.5708f, Society.CraftLength(cr)), b = new Vector4(.42f, .32f, .22f, 2) });
                         }
-                        else if (p.trip != null && p.trip.craft > 0 && Structures.Water(Structures.Cell(p.pos)))
+                        else if (p.trip != null && p.trip.craft > 0 && Structures.Water(Structures.Cell(p.trip.people.Count > 0 ? p.trip.people[0].pos : p.pos)))
                         {
                             // on a trip by water: the first of the party draws the boat, everyone sits in it
                             flag = 2;
-                            if (p.trip.people.Count > 0 && p.trip.people[0] == p)
+                            var lead = p.trip.people.Count > 0 ? p.trip.people[0] : p;
+                            var dir = p.trip.b - p.trip.a; float tyaw = Mathf.Atan2(dir.x, dir.y) + (p.trip.returns && p.trip.Progress(Society.Now) > .5f ? Mathf.PI : 0);   // homeward on the way back
                             {
-                                var dir = p.trip.b - p.trip.a; float tyaw = Mathf.Atan2(dir.x, dir.y) + (p.trip.returns && p.trip.Progress(Society.Now) > .5f ? Mathf.PI : 0);   // homeward on the way back
+                                // the crew sit in a line along the hull, not strung out behind it
+                                int idx = p.trip.people.IndexOf(p), cnt = p.trip.people.Count;
+                                float len = Society.CraftLength(Mathf.Min(3, p.trip.craft)) / TerrariumSim.CellSize * .6f;
+                                at = lead.pos + dir.normalized * ((idx - (cnt - 1) * .5f) * len / Mathf.Max(1, cnt)); yaw = tyaw;
+                            }
+                            if (lead == p)
+                            {
                                 var hull = Color.Lerp(new Color(.42f, .32f, .22f), tc, .15f);
                                 if (p.trip.craft >= 3) sailships.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, tyaw, Society.CraftLength(3)), b = new Vector4(hull.r, hull.g, hull.b, 2) });
                                 else boats.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, tyaw, Society.CraftLength(p.trip.craft)), b = new Vector4(hull.r, hull.g, hull.b, 2) });
                             }
                         }
-                        persons.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, yaw, size), b = new Vector4(c.r, c.g, c.b, flag) });
+                        persons.list.Add(new Agent { a = new Vector4(at.x, at.y, yaw, size), b = new Vector4(c.r, c.g, c.b, flag) });
                     }
                 }
             if (people)
@@ -415,8 +422,9 @@ namespace Terrarium
                     lines.Add("Know " + string.Join(", ", known));
                 }
                 var works = new List<string>();
-                foreach (var bl in near.buildings) if (bl.built && (bl.type == BuildingType.Kiln || bl.type == BuildingType.Smithy || bl.type == BuildingType.Market))
-                        works.Add(bl.type == BuildingType.Kiln ? "a pottery kiln" : bl.type == BuildingType.Smithy ? "a smithy" : "a market");
+                foreach (var bl in near.buildings) if (bl.built && (bl.type == BuildingType.Kiln || bl.type == BuildingType.Smithy || bl.type == BuildingType.Market || bl.type == BuildingType.Boatyard))
+                        works.Add(bl.type == BuildingType.Kiln ? "a pottery kiln" : bl.type == BuildingType.Smithy ? "a smithy" : bl.type == BuildingType.Market ? "a market"
+                                  : $"a boatyard ({Society.CraftNames[Mathf.Max(1, Society.Craft(near.tribe))]})");
                 int nb = 0; foreach (var br in Society.bridges) if (br.band == near) nb++;
                 if (nb > 0) works.Add(nb == 1 ? "a bridge" : $"{nb} bridges");
                 if (works.Count > 0) lines.Add("Has " + string.Join(", ", works));

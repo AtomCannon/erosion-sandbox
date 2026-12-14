@@ -136,7 +136,7 @@ namespace Terrarium
         void PlanRoads(Tribe t, Band b)
         {
             var beaten = st.worn;
-            if (!b.settled || b.Count < 20 || beaten.Count == 0) return;
+            if (!b.settled || b.Count < 20) return;
             int hands = 0; foreach (var p in b.People()) if (p.Worker && p.age >= 14) hands++;
             float budget = hands * .25f * (.6f + .8f * t.T(Trait.Industry));   // labour-days a month for roads
             float reach = 2000f / TerrariumSim.CellSize, town = VillageRadius(b);
@@ -153,6 +153,30 @@ namespace Terrarium
                 roads.Add(i); done.Add(i);
             }
             foreach (int i in done) beaten.Remove(i);
+            // a cart track to the nearest sister village, laid on purpose a stretch each month and kept up while both stand
+            Band sister = null; float best = 9000f / TerrariumSim.CellSize;
+            foreach (var o in t.bands)
+            {
+                if (o == b || !o.settled || o.moving) continue;
+                float d = (o.camp - b.camp).magnitude; if (d < best) { best = d; sister = o; }
+            }
+            if (sister != null && WaterShare(b.camp, sister.camp) < .2f)
+            {
+                // both villages walk the same line, from the westerly end, so they meet in one track
+                bool west = b.camp.x < sister.camp.x || (b.camp.x == sister.camp.x && b.camp.y < sister.camp.y);
+                Vector2 a0 = west ? b.camp : sister.camp, a1 = west ? sister.camp : b.camp;
+                float ra = VillageRadius(west ? b : sister) * .5f, rb = VillageRadius(west ? sister : b) * .5f;
+                int steps = Mathf.CeilToInt(Mathf.Max(Mathf.Abs(a1.x - a0.x), Mathf.Abs(a1.y - a0.y)));
+                for (int k = 0; k <= steps; k++)
+                {
+                    var p = Vector2.Lerp(a0, a1, k / (float)steps);
+                    if ((p - a0).magnitude < ra || (p - a1).magnitude < rb) continue;   // in town the lanes are the people's own
+                    int c = st.Cell(p);
+                    if (roads.Contains(c)) { st.wear[c] = Mathf.Max(st.wear[c], 4); continue; }   // kept up
+                    if (budget <= 0 || st.kind[c] != 0 || st.Water(c) || st.Slope(c) > .6f) continue;
+                    st.SetKind(c, Ground.Road); roads.Add(c); st.wear[c] = Mathf.Max(st.wear[c], 10); budget -= .5f;
+                }
+            }
             // in town, old gravel is paved once the people can dress stone
             if (masons && budget > 0)
                 foreach (int i in roads)
