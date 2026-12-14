@@ -9,8 +9,10 @@ namespace Terrarium
     {
         public float yearLength = 2400f;      // simulated seconds per year
         public bool auto = true;
-        [Tooltip("Yearly mean temperature at sea level. Winters at the shore reach about mean - 10.")]
-        public float meanTemp = 12f;
+        [Tooltip("Yearly mean temperature at sea level, in Celsius. Winters at the shore reach about mean - 10.")]
+        public float meanTemp = 9f;
+        [Tooltip("Lightning flashes in storms (off for now: they were jarring).")]
+        public bool lightning = false;
         public float temp = 12, precip, cloud, wave, flash, light = 1, grow = 1;
         public Weather state = Weather.Clear;
         public Color grass = new Color(.42f, .52f, .24f);
@@ -65,7 +67,7 @@ namespace Terrarium
             temp = meanTemp + 10 * Mathf.Cos(2 * Mathf.PI * (Phase - .375f)) + tOff;
             light = 1 - .42f * cloud;
             grow = Noise.Sm(2, 14, temp);
-            if (state == Weather.Storm && precip > .0006f && Random.value < dts * .05f) flash = 1;
+            if (lightning && state == Weather.Storm && precip > .0006f && Random.value < dts * .05f) flash = 1;
             grass = LerpKeys(Phase, new[] { new Color(.40f, .56f, .24f), new Color(.42f, .50f, .23f), new Color(.58f, .50f, .25f), new Color(.47f, .44f, .33f) });
         }
 

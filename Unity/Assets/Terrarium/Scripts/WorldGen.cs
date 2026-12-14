@@ -14,7 +14,8 @@ namespace Terrarium
     {
         public int N;
         public float[] L1, L2, W;          // RGBA per cell
-        public float[] G1, G2;             // bedrock geology and ore bodies (see TerrariumGeo.hlsl)
+        public float[] G1, G2, G3;         // bedrock geology and ore bodies (see TerrariumGeo.hlsl)
+        public float[] Q;                  // groundwater: stored, capacity, 0, 0
         public int goldCells, copperCells, tinCells;
         public List<Spring> springs = new List<Spring>();
         public EdgeMode[] edges = new EdgeMode[4]; // north, east, south, west
@@ -30,6 +31,11 @@ namespace Terrarium
     public static class WorldGen
     {
         public const float Sea = 10f;
+        /// <summary>Metres per grid cell. A 2048 map is about 12 km across.</summary>
+        public const float CellSize = 6f;
+        /// <summary>Land shapes are drawn at browser-version scale, then stretched to real mountain heights.</summary>
+        public const float VScale = 12f, VScaleBelow = 3f;
+        static float Real(float h) => h > Sea ? Sea + (h - Sea) * VScale : Sea - (Sea - h) * VScaleBelow;
         static float Sm(float a, float b, float x) => Noise.Sm(a, b, x);
 
         public static string Name(Scenario s) => s switch
@@ -46,7 +52,7 @@ namespace Terrarium
             var ns = new Noise(seed + 303); var nr = new Noise(seed + 404); var nv = new Noise(seed + 505); var nd = new Noise(seed + 606);
             float ph = (seed % 1000) / 1000f * 6.28f;
             float k = Mathf.Pow(N / 384f, .7f);  // relief scale for larger maps
-            var st = new WorldState { N = N, L1 = new float[N * N * 4], L2 = new float[N * N * 4], W = new float[N * N * 4] };
+            var st = new WorldState { N = N, L1 = new float[N * N * 4], L2 = new float[N * N * 4], W = new float[N * N * 4], Q = new float[N * N * 4] };
             var H0 = new float[N * N];         // unscaled shape height
             var H = new float[N * N];          // final height
 
@@ -60,39 +66,69 @@ namespace Terrarium
                     // finer relief that only bigger maps have room for: hummocks, gullies, old dunes
                     float u = (float)i / N, v = (float)j / N, f = N / 96f;
                     hs += (k - 1) * .9f * nd.Fbm(u * f, v * f, 4) * Sm(Sea + .3f, Sea + 3, hs);
-                    H[j * N + i] = Math.Max(.5f, hs);
+                    H[j * N + i] = Real(Math.Max(.5f, hs));
                 }
             });
+
+            // Pre-simulation: let rivers cut their valleys into the land before anything else is laid down.
+            // The map is a window onto a larger landscape: water can leave over any land edge.
+            var edges0 = sc == Scenario.MountainRiver
+                ? new[] { EdgeMode.Open, EdgeMode.Open, EdgeMode.Open, EdgeMode.Open }
+                : new[] { EdgeMode.Open, EdgeMode.Open, EdgeMode.Sea, EdgeMode.Open };
+            bool OpenEdge(int i, int j) => (edges0[0] != EdgeMode.Wall && j == 0) || (edges0[2] != EdgeMode.Wall && j >= N - 1 - Math.Max(1, N / 1024))
+                                           || (edges0[3] != EdgeMode.Wall && i == 0) || (edges0[1] != EdgeMode.Wall && i >= N - 1 - Math.Max(1, N / 1024));
+            Hydrology.Carve(H, N, CellSize, Sea, OpenEdge, 6, .008f);
+            // Final drainage at full resolution: where rivers run, which basins hold lakes.
+            var filled = new float[N * N]; var recv = new int[N * N]; var order = new int[N * N]; var area = new float[N * N];
+            Hydrology.Flood(H, N, c => H[c] <= Sea || OpenEdge(c % N, c / N), filled, recv, order);
+            Hydrology.Accumulate(N, recv, order, area);
 
             Parallel.For(0, N, j =>
             {
                 for (int i = 0; i < N; i++)
                 {
-                    int c = j * N + i; float u = (float)i / N, v = (float)j / N, h = H[c], h0 = H0[c];
+                    int c = j * N + i; float u = (float)i / N, v = (float)j / N, h = H[c] <= Sea ? H[c] : Sea + (H[c] - Sea) / VScale, h0 = H0[c];
+                    float hr = H[c];   // real height
                     float cover = Cover(sc, u, v, h0, nz);
-                    float sl = (i > 0 && j > 0 && i < N - 1 && j < N - 1) ? Mathf.Sqrt(Sq(H[c + 1] - H[c - 1]) + Sq(H[c + N] - H[c - N])) * .5f : 0;
+                    float sl = (i > 0 && j > 0 && i < N - 1 && j < N - 1) ? Mathf.Sqrt(Sq(H[c + 1] - H[c - 1]) + Sq(H[c + N] - H[c - N])) * .5f / VScale : 0;
+                    float slReal = sl * VScale / CellSize;   // true gradient, m per m
                     cover *= 1 - .92f * Sm(.16f, .45f, sl + .12f * nr.N(u * 9, v * 9));
                     cover *= 1 - .8f * Sm(19, 27, h0);
                     if (nr.Fbm(u * 4, v * 4, 4) > .32f) cover *= .15f;
                     cover = Math.Max(.05f, Math.Min(cover, h - .3f));
-                    float rem = cover, rock = h - rem;
+                    // rivers leave gravel and sand along their beds, and silt on the flats beside big ones
+                    float A = area[c], alluv = 0;
+                    if (hr > Sea && A > 150) alluv = Math.Min(4f, .6f * Mathf.Log(A / 150f)) * Sm(.25f, .05f, slReal);
+                    cover += alluv;
+                    float rem = cover, rock = hr - rem;
                     float fc = .45f * Sm(.15f, .45f, nc.Fbm(u * 3.5f, v * 3.5f, 4));
                     float fg = .08f + .35f * Sm(.05f, .45f, ng.Fbm(u * 4, v * 4, 4)) + .45f * Sm(15, 21, h0);
                     float fs = .45f * Sm(0, .35f, ns.Fbm(u * 5, v * 5, 3)) * Sm(10.8f, 9, h0);
                     float t = fc + fg + fs; if (t > .9f) { fc *= .9f / t; fg *= .9f / t; fs *= .9f / t; }
+                    if (alluv > 0) { float af = alluv / rem; fg = Mathf.Lerp(fg, .45f, af); fs = Mathf.Lerp(fs, .2f, af); fc *= 1 - af; }
                     st.L1[c * 4] = rock; st.L1[c * 4 + 1] = rem * fc; st.L1[c * 4 + 2] = rem * fg; st.L1[c * 4 + 3] = rem * (1 - fc - fg - fs);
                     st.L2[c * 4] = rem * fs;
+                    // standing water: lakes fill their basins to the spill point, rivers run where the drainage gathers
+                    if (hr > Sea)
+                    {
+                        float lake = filled[c] - hr;
+                        float river = A > 400 ? Mathf.Min(2.5f, .35f * Mathf.Log(A / 400f) + .05f) : 0;
+                        st.W[c * 4] = lake > .3f ? lake : river;
+                    }
+                    // groundwater: full in valley bottoms, partly drained on ridges (topographic wetness)
+                    float capG = (Math.Min(rem, 8) + 3) * .3f;
+                    float twi = Mathf.Log(A * CellSize / Math.Max(slReal, .005f));
+                    st.Q[c * 4] = capG * Mathf.Clamp01(.15f + .085f * (twi - 4)); st.Q[c * 4 + 1] = capG;
                     if (sc != Scenario.SandFlats && i > 0 && j > 0 && i < N - 1 && j < N - 1)
                     {
                         float n = nv.Fbm(u * 5, v * 5, 4);
                         st.L2[c * 4 + 1] = Sm(Sea + .8f, Sea + 2.5f, h) * Sm(.9f, .4f, sl) * Sm(.02f, .35f, n);
+                        if (st.W[c * 4] > .3f) st.L2[c * 4 + 1] = 0;
                     }
                 }
             });
 
-            st.edges = sc == Scenario.MountainRiver
-                ? new[] { EdgeMode.Wall, EdgeMode.Open, EdgeMode.Wall, EdgeMode.Wall }
-                : new[] { EdgeMode.Wall, EdgeMode.Wall, EdgeMode.Sea, EdgeMode.Wall };
+            st.edges = edges0;
             (st.tide, st.wave) = sc switch
             {
                 Scenario.RiverDelta => (.4f, .25f),
@@ -127,11 +163,13 @@ namespace Terrarium
         static void Geology(WorldState st, float[] H, int seed)
         {
             int N = st.N;
-            st.G1 = new float[N * N * 4]; st.G2 = new float[N * N * 4];
+            st.G1 = new float[N * N * 4]; st.G2 = new float[N * N * 4]; st.G3 = new float[N * N * 4];
             var r = new Rng(seed * 31 + 7);
             var nf = new Noise(seed + 701); var nb = new Noise(seed + 702); var ni = new Noise(seed + 703);
             var nCu = new Noise(seed + 704); var nSn = new Noise(seed + 705); var nAu = new Noise(seed + 706);
             var nAuP = new Noise(seed + 707); var nFl = new Noise(seed + 708); var nw = new Noise(seed + 709);
+            var nFac = new Noise(seed + 710); var nTh = new Noise(seed + 711);
+            float facAng = r.Next() * 6.283f;   // direction of the old shoreline: sea-laid rock on one side, river-laid on the other
 
             // Granite plutons: 2-3 bodies, centred on high ground (hard granite is why it stands high).
             int plutons = 2 + (r.Next() > .5f ? 1 : 0);
@@ -142,14 +180,18 @@ namespace Terrarium
                 for (int t = 0; t < 24; t++)
                 {
                     var c = new Vector2(.12f + .76f * r.Next(), .12f + .76f * r.Next());
-                    float h = H[(int)(c.y * (N - 1)) * N + (int)(c.x * (N - 1))] + r.Next() * 4;
+                    float h = H[(int)(c.y * (N - 1)) * N + (int)(c.x * (N - 1))] + r.Next() * 4 * VScale;
                     if (h > bestH) { bestH = h; best = c; }
                 }
                 pc[k] = new Vector3(best.x, best.y, .07f + .07f * r.Next());
             }
-            float dipX = (r.Next() - .5f) * .03f, dipZ = (r.Next() - .5f) * .03f;   // metres of tilt per cell
+            float dipX = (r.Next() - .5f) * .6f, dipZ = (r.Next() - .5f) * .6f;   // metres of tilt per cell (a few degrees)
             float veinF = N / 90f;   // about one vein every 90 cells
-            int au = 0, cu = 0, sn = 0;
+            int au = 0, cu = 0, sn = 0; float auLo = .21f;
+            // gold is rare but every world has some: loosen the gold mask until there is a little
+            for (int pass = 0; pass < 6; pass++, auLo -= .08f)
+            {
+            au = cu = sn = 0;
             object lk = new object();
 
             Parallel.For(0, N, j =>
@@ -165,7 +207,11 @@ namespace Terrarium
                         float dd = Mathf.Sqrt(Sq(u - pc[k].x) + Sq(v - pc[k].y)) / (pc[k].z * (1 + .3f * ni.Fbm(u * 4 + k * 7, v * 4, 4)));
                         gran = Math.Max(gran, Sm(1.15f, .85f, dd));
                     }
-                    float off = dipX * i + dipZ * j + 7 * nf.Fbm(u * 1.6f, v * 1.6f, 4);
+                    float off = dipX * i + dipZ * j + 70 * nf.Fbm(u * 1.6f, v * 1.6f, 4);
+                    // facies and thickness change slowly across the region
+                    float fac = Mathf.Clamp01(.5f + .9f * ((u - .5f) * Mathf.Cos(facAng) + (v - .5f) * Mathf.Sin(facAng)) + .7f * (nFac.Fbm(u * 2.2f, v * 2.2f, 3) - .0f));
+                    float th = .55f + 1.1f * Mathf.Clamp01(.5f + nTh.Fbm(u * 1.7f, v * 1.7f, 3));
+                    st.G3[c] = fac; st.G3[c + 1] = th;
                     float coal = Sm(.08f, .35f, nb.Fbm(u * 1.3f + 3, v * 1.3f, 3));
                     float iron = Sm(.12f, .4f, nb.Fbm(u * 1.5f - 7, v * 1.5f + 2, 3));
                     st.G1[c] = off; st.G1[c + 1] = gran; st.G1[c + 2] = coal; st.G1[c + 3] = iron;
@@ -178,13 +224,15 @@ namespace Terrarium
                     float near = Sm(.0f, .3f, gran) * Sm(1.001f, .8f, gran); // hydrothermal zone around the pluton, not its core
                     float cuV = Vein(nCu, veinF) * aureole * (.5f + .5f * Sm(-.2f, .3f, nCu.Fbm(u * 3, v * 3, 2)));
                     float snV = Vein(nSn, veinF * 1.2f) * margin;
-                    float auV = Sm(.978f, .995f, 1 - Math.Abs(nAu.N(wu * veinF * 1.4f, wv * veinF * 1.4f))) * near * Sm(.21f, .40f, nAuP.Fbm(u * 2.5f, v * 2.5f, 3));
+                    float auV = Sm(.978f, .995f, 1 - Math.Abs(nAu.N(wu * veinF * 1.4f, wv * veinF * 1.4f))) * near * Sm(auLo, auLo + .19f, nAuP.Fbm(u * 2.5f, v * 2.5f, 3));
                     float fl = Sm(.55f, .7f, nFl.N(u * N / 7f, v * N / 7f));
                     st.G2[c] = cuV; st.G2[c + 1] = snV; st.G2[c + 2] = auV; st.G2[c + 3] = fl;
                     if (auV > .05f) lau++; if (cuV > .05f) lcu++; if (snV > .05f) lsn++;
                 }
                 lock (lk) { au += lau; cu += lcu; sn += lsn; }
             });
+            if (au >= 350) break;
+            }
             st.goldCells = au; st.copperCells = cu; st.tinCells = sn;
         }
 

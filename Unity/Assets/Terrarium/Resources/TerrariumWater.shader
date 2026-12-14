@@ -58,14 +58,18 @@ Shader "Terrarium/Water"
                 return o;
             }
 
+            // Flow ripples drift downstream at the speed the water is actually moving on screen
+            // (two offset phases cross-fade so the pattern never visibly resets). Above about 3x real
+            // time the drift is capped, so fast-forwarded rivers shimmer instead of strobing.
+            float2 flowShift(float2 vv, float ph) { return vv * clamp(_TFlowRate, 0, 3) / 0.35 * ph; }
+            float ripAt(float2 p, float2 o, float salt) { return tnoise((p - o) * 0.8 + salt) * 0.6 + tnoise((p - o) * 2.1 + salt + 3) * 0.4; }
             float rip(float2 p, float2 vv)
             {
                 float ph = frac(_TT * 0.35), ph2 = frac(_TT * 0.35 + 0.5), w = abs(1 - 2 * ph);
-                float2 f = vv * 1.4;
-                float a = tnoise(p * 0.8 - f * ph) * 0.6 + tnoise(p * 2.1 - f * ph + 3) * 0.4;
-                float b = tnoise(p * 0.8 - f * ph2 + 7) * 0.6 + tnoise(p * 2.1 - f * ph2 + 11) * 0.4;
+                float a = ripAt(p, flowShift(vv, ph), 0), b = ripAt(p, flowShift(vv, ph2), 7);
                 float still = tnoise(p * 0.55 + float2(_TT * 0.17, _TT * 0.11)) * 0.5 + tnoise(p * 1.6 - float2(_TT * 0.21, -_TT * 0.16)) * 0.5;
-                return lerp(a, b, w) * min(1, length(vv) * 0.5 + 0.1) + still * 0.18;
+                float spd = length(vv) / _TVEX * 1.15;   // cells per second to metres per second
+                return lerp(a, b, w) * min(1, spd * 0.25 + 0.1) + still * 0.18;
             }
 
             float4 frag(v2f i) : SV_Target
@@ -90,7 +94,8 @@ Shader "Terrarium/Water"
                 col += float3(1, 0.95, 0.85) * spc;
                 float fn = tnoise(xz * 1.7 + float2(_TT * 0.25, _TT * 0.12)) * 0.65 + tnoise(xz * 5 - float2(_TT * 0.4, 0)) * 0.35;
                 // whitewater: broken up, and only a faint lace on thin sheets of fast water
-                float fine = tnoise(xz * 9 - i.vel * _TT * 0.6);
+                float phf = frac(_TT * 0.35), wf = abs(1 - 2 * phf);
+                float fine = lerp(tnoise((xz - flowShift(i.vel, phf)) * 9), tnoise((xz - flowShift(i.vel, frac(phf + 0.5))) * 9 + 5), wf);
                 float fm = smoothstep(0.35, 0.9, i.wv.z * (0.4 + fn) * (0.7 + 0.6 * fine)) * lerp(0.3, 0.9, smoothstep(0.04, 0.45, vD));
                 fm = max(fm, smoothstep(0.2, 0, vD) * smoothstep(0.45, 0.75, fn) * 0.6 * min(1, _TWave * 4) * smoothstep(1.2, 0.3, abs(i.wpos.y / _TVEX - _TSea - _TTide)));
                 col = lerp(col, float3(0.97, 0.98, 0.96) * (0.72 + 0.28 * sh), fm);

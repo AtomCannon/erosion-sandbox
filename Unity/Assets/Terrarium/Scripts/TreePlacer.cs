@@ -8,7 +8,7 @@ namespace Terrarium
     /// </summary>
     public sealed class TreePlacer : System.IDisposable
     {
-        const int Spacing = 3;              // cells between candidate tree spots
+        const int Spacing = 2;              // cells between candidate tree spots (12 m)
         const float Interval = 0.25f;       // seconds between rebuilds
 
         readonly TerrariumSim sim;

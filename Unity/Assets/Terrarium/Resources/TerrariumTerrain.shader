@@ -42,7 +42,7 @@ Shader "Terrarium/Terrain"
                 float ao = 0;
                 int2 O8[8] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
                 for (int i = 0; i < 8; i++) ao += max(0, H(p + O8[i] * 3) - h) + 0.5 * max(0, H(p + O8[i] * 9) - h);
-                o.misc = float4(s4, clamp(1 - ao * 0.02, 0.4, 1), h, b.w);
+                o.misc = float4(s4, clamp(1 - ao * _TVEX * 0.01, 0.4, 1), h, b.w);
                 o.info = float3(b.y, b.z, d);
                 float3 w = tworld(cell, h);
                 if (v.uv.x > 0.5) w.y -= 2 * stp + 1;   // skirt hides cracks between detail levels
@@ -66,11 +66,11 @@ Shader "Terrarium/Terrain"
                 float nz = n1 * 0.5 + n2 * 0.3 + n3 * 0.2;
                 // bedrock: type and ore bodies at this point's elevation, sampled smoothly so veins have clean edges
                 float2 guv = (xz + _TN * 0.5) / _TN;
-                float4 g1 = _TG1.SampleLevel(sampler_linear_clamp, guv, 0), g2 = _TG2.SampleLevel(sampler_linear_clamp, guv, 0);
-                float yE = i.wpos.y / _TVEX + (tnoise(xz * 0.21) - 0.5) * 0.7 + (n2 - 0.5) * 0.15;   // bedding contacts wander a little
-                float bf; int band = rockBand(yE, g1, bf);
+                float4 g1 = _TG1.SampleLevel(sampler_linear_clamp, guv, 0), g2 = _TG2.SampleLevel(sampler_linear_clamp, guv, 0), g3 = _TG3.SampleLevel(sampler_linear_clamp, guv, 0);
+                float yE = i.wpos.y / _TVEX + (tnoise(xz * 0.13) - 0.5) * 3.0 + (n2 - 0.5) * 0.6;   // bedding contacts wander a little
+                float bf, bid, bth; int band = rockBand(yE, g1, g3, bf, bid, bth);
                 float glint;
-                float3 rock = oreTint(rockColour(band, bf, xz, yE), depositAt(yE, g1, g2), xz, glint);
+                float3 rock = oreTint(rockColour(band, bf, bid, bth, g3.x, xz, yE), depositAt(yE, g1, g2, g3), xz, glint);
                 float3 clay = float3(0.66, 0.41, 0.30) * (0.9 + 0.2 * nz);
                 float3 grav = lerp(float3(0.46, 0.44, 0.40), float3(0.66, 0.62, 0.55), step(0.55, tnoise(xz * 5.3))) * (0.85 + 0.2 * n3);
                 float3 sand = float3(0.92, 0.80, 0.60) * (0.92 + 0.12 * nz);
@@ -102,7 +102,7 @@ Shader "Terrarium/Terrain"
                 if (_TGeoView > 0.5)
                 {
                     // bedrock as a map; loose cover is drawn as a pale wash so you can see what lies under it
-                    float2 ore = depositAt(yE, g1, g2);
+                    float2 ore = depositAt(yE, g1, g2, g3);
                     float3 gm = geoMapColour(band, ore);
                     float cover = saturate(1 - i.mat.x);
                     col = lerp(gm, lerp(gm, float3(0.9, 0.9, 0.88), 0.55), cover * (ore.x > 0 ? 0.4 : 1));

@@ -60,7 +60,7 @@ namespace Terrarium
             if (cam && m != null && !overUi && sim.Raycast(cam.ScreenPointToRay(mp), out hit))
             {
                 hasHit = true;
-                float amt = strength * 20f * Time.unscaledDeltaTime;
+                float amt = strength * 60f * Time.unscaledDeltaTime;   // metres per second at the brush centre
                 if (tool != Tool.Look && m.leftButton.isPressed)
                 {
                     switch (tool)
@@ -107,15 +107,18 @@ namespace Terrarium
 
             // ---- status bar
             var cl = sim.Climate;
-            string status = $"Year {cl.Year}   {cl.SeasonName}   {Mathf.RoundToInt(cl.temp)}°C (peaks {Mathf.RoundToInt(cl.temp - 16)}°C)   {cl.WeatherName}   " +
-                            (sim.paused ? "Paused" : sim.StepsThisFrame < sim.stepsPerFrame ? $"{sim.StepsThisFrame}x (of {sim.stepsPerFrame})" : $"{sim.stepsPerFrame}x") + $"   {Mathf.RoundToInt(fps)} fps";
+            float peakC = cl.temp - .0065f * sim.Relief;
+            string spd = sim.paused ? "Paused" : SpeedText(sim.ActualSpeed) + (sim.ActualSpeed < sim.speed * .8f ? $" (asked {SpeedText(sim.speed)})" : "");
+            string status = $"Year {cl.Year}   {cl.SeasonName}   {F(cl.temp)}°F (peaks {F(peakC)}°F)   {cl.WeatherName}   {spd}   {Mathf.RoundToInt(fps)} fps";
             hud = new Rect(W / 2 - 320, 10, 640, 34);
             GUI.Box(hud, GUIContent.none, box);
             GUI.Label(new Rect(hud.x + 14, hud.y + 7, hud.width - 28, 22), status, label);
 
             // ---- control panel
-            panel = new Rect(12, 12, 280, 650);
+            // the panel fits the window; if the window is short it scrolls
+            panel = new Rect(12, 12, 280, Mathf.Min(PanelHeight, Screen.height / s - 24));
             GUILayout.BeginArea(panel, box);
+            panelScroll = GUILayout.BeginScrollView(panelScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar);
             GUILayout.Label("Terrarium", head);
             GUILayout.Label("Set the conditions and watch. Press H to hide this.", small);
 
@@ -135,11 +138,13 @@ namespace Terrarium
             GUILayout.Label("Time", head);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(sim.paused ? "Play" : "Pause", GUILayout.Width(70))) sim.paused = !sim.paused;
-            GUILayout.Label($"Speed {sim.stepsPerFrame}", label, GUILayout.Width(80));
-            sim.stepsPerFrame = Mathf.RoundToInt(GUILayout.HorizontalSlider(sim.stepsPerFrame, 1, 48));
+            GUILayout.Label(SpeedText(sim.speed), label, GUILayout.Width(80));
+            // logarithmic: real time at the left, 400 times real time at the right
+            float ls = GUILayout.HorizontalSlider(Mathf.Log(sim.speed, 400f), 0, 1);
+            sim.speed = Mathf.Max(1, Mathf.Round(Mathf.Pow(400f, ls)));
             GUILayout.EndHorizontal();
             cl.auto = GUILayout.Toggle(cl.auto, " Seasonal weather");
-            Slider($"Climate {Mathf.RoundToInt(cl.meanTemp)}°C", ref cl.meanTemp, 0, 22);
+            Slider($"Climate {F(cl.meanTemp)}°F", ref cl.meanTemp, -2, 22);
             Slider("Extra rain", ref sim.extraRain, 0, 1);
             Slider("Erosion", ref sim.erosion, 0, 3);
             Slider("Plant growth", ref sim.growth, 0, 3);
@@ -151,12 +156,18 @@ namespace Terrarium
             Slider("Brush size", ref brushSize, 2, Mathf.Max(20, sim.N * .1f));
             Slider("Strength", ref strength, .05f, 1);
             GUILayout.Label("Right drag turns, middle drag or WASD pans, wheel zooms, P switches perspective.", small);
-            GUILayout.FlexibleSpace();
+            GUILayout.Space(6);
             geologyView = GUILayout.Toggle(geologyView, geologyView ? "Geology view on (G)" : "Geology view (G)", "Button");
             if (GUILayout.Button("Hide UI (H)")) hidden = true;
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
             Inspector(W);
         }
+
+        const float PanelHeight = 700;
+        Vector2 panelScroll;
+        static int F(float celsius) => Mathf.RoundToInt(celsius * 9f / 5f + 32f);
+        static string SpeedText(float x) => x < 1.5f ? "Real time" : x < 10 ? $"{x:0.#}x" : $"{x:0}x";
 
         static readonly string[] Materials = { "Bare rock", "Clay", "Gravel", "Sand", "Silt" };
         static readonly string[] Rocks = { "granite", "sandstone", "shale", "limestone" };
@@ -171,7 +182,7 @@ namespace Terrarium
             int mat = Mathf.Clamp(Mathf.FloorToInt(e.w), 0, 4); float cover = e.w - mat;
             string rock = Rocks[Mathf.Clamp(Mathf.RoundToInt(e2.x), 0, 3)];
             lines.Add(mat == 0 ? $"Bare {rock}" : $"{Materials[mat]} over {rock} bedrock");
-            lines.Add($"Elevation {hit.y - sim.seaLevel:0} m above the sea" + (e.y > .05f ? $", water {e.y:0.0} m deep" : ""));
+            lines.Add($"Elevation {(hit.y - sim.seaLevel) * 3.281f:#,0} ft above the sea" + (e.y > .05f ? $", water {e.y * 3.281f:0.#} ft deep" : ""));
             if (cover > .2f) lines.Add(sim.Climate.temp < 3 ? "Snow or ice cover" : "Ice");
             int ore = Mathf.RoundToInt(e2.y);
             if (ore > 0) lines.Add(Ores[Mathf.Clamp(ore, 0, 6)] + (e2.z > .5f ? " (rich)" : ""));

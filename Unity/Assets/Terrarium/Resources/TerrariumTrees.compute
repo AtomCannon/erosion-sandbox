@@ -50,9 +50,9 @@ void Place(uint3 id : SV_DispatchThreadID)
     float dens = broad ? pv.z : pv.w;
     Tree t;
     float size = (0.7 + 0.6 * h4) * (0.55 + 0.45 * saturate(dens * 1.6));
-    float3 base = float3(cell.x - N * 0.5, dd.x * VEX - 0.3, cell.y - N * 0.5);
+    float3 base = float3(cell.x - N * 0.5, dd.x * VEX - 0.1, cell.y - N * 0.5);
     t.pos = float4(base, size);
     float snow = smoothstep(0.003, 0.03, L2.SampleLevel(sampler_linear_clamp, uv, 0).w);
-    t.info = float4(h1 * 6.2831853, shade(base + float3(0, 3.5 * size, 0)), snow, h2);
+    t.info = float4(h1 * 6.2831853, shade(base + float3(0, 15 * VEX * size, 0)), snow, h2);
     if (broad) Broadleaf.Append(t); else Conifer.Append(t);
 }

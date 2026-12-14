@@ -41,7 +41,8 @@ Shader "Terrarium/Tree"
                     lp.xz *= k; lp.y = lerp(0.45, lp.y, k);
                     lp += v.nor * (frac(sin(dot(floor(v.pos.xz * 40), float2(12.9, 78.2)) + h2 * 91.0) * 4375.5) - 0.5) * 0.06 * leaf;
                 }
-                float W = (_Kind < 0.5 ? 4.6 : 3.5) * size, Hh = (_Kind < 0.5 ? 5.6 : 8.0) * size;
+                // real sizes: broadleaf crowns about 10 m across and 20 m tall, conifers 7 m across and 26 m tall
+                float W = (_Kind < 0.5 ? 10.0 / 0.84 : 7.0 / 0.72) * size * _TVEX / 1.15, Hh = (_Kind < 0.5 ? 20.0 : 26.0) * size * _TVEX;
                 float ang = tr.info.x, ca = cos(ang), sa = sin(ang);
                 lp.xz = float2(ca * lp.x - sa * lp.z, sa * lp.x + ca * lp.z);
                 float3 base = tr.pos.xyz;

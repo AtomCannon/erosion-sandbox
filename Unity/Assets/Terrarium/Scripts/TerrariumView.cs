@@ -187,7 +187,7 @@ namespace Terrarium
                 for (int cx = 0; cx < nc; cx++)
                 {
                     var center = new Vector3(cx * chunk + chunk * .5f - half, sim.seaLevel * VEX, cz * chunk + chunk * .5f - half);
-                    var b = new Bounds(center + Vector3.up * 60 * VEX, new Vector3(chunk, 260 * VEX, chunk));
+                    var b = new Bounds(center + Vector3.up * (sim.Relief * .5f) * VEX, new Vector3(chunk, (sim.Relief + 80) * VEX, chunk));
                     if (!GeometryUtility.TestPlanesAABB(planes, b)) continue;
                     float cpp = CellsPerPixel(cam, b.ClosestPoint(cam.transform.position));
                     int step = Mathf.Clamp(Mathf.ClosestPowerOfTwo(Mathf.Max(1, Mathf.FloorToInt(cpp * lodBias))), 1, chunk / 8);
@@ -207,7 +207,7 @@ namespace Terrarium
             if (treesOn)
             {
                 trees.Update(Time.unscaledDeltaTime);
-                var wb = new Bounds(Vector3.up * 60 * VEX, new Vector3(N + 20, 300 * VEX, N + 20));
+                var wb = new Bounds(Vector3.up * (sim.Relief * .5f) * VEX, new Vector3(N + 20, (sim.Relief + 120) * VEX, N + 20));
                 treeProps.SetBuffer("_Trees", trees.Broadleaf);
                 Graphics.RenderMeshIndirect(new RenderParams(broadleafMat) { matProps = treeProps, worldBounds = wb, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, broadleafMesh, trees.BroadleafArgs);
                 treePropsC.SetBuffer("_Trees", trees.Conifer);
@@ -216,7 +216,7 @@ namespace Terrarium
             }
             LastDrawCalls = calls; LastStep = minStep == 999 ? 0 : minStep;
 
-            var sb = new Bounds(Vector3.up * 60 * VEX, new Vector3(N + 2, 300 * VEX, N + 2));
+            var sb = new Bounds(Vector3.up * (sim.Relief * .5f) * VEX, new Vector3(N + 2, (sim.Relief + 120) * VEX, N + 2));
             Graphics.RenderMesh(new RenderParams(skirtEarth) { worldBounds = sb, shadowCastingMode = ShadowCastingMode.Off }, skirtMesh, 0, Matrix4x4.identity);
             Graphics.RenderMesh(new RenderParams(skirtWater) { worldBounds = sb, shadowCastingMode = ShadowCastingMode.Off }, skirtMesh, 0, Matrix4x4.identity);
 

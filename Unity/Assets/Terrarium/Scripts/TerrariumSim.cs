@@ -13,8 +13,11 @@ namespace Terrarium
     [DefaultExecutionOrder(-100)]
     public sealed class TerrariumSim : MonoBehaviour
     {
-        public const float VEX = 2f;        // vertical exaggeration when drawing
-        const float DT = 0.06f, TidePeriod = 600f;
+        public const float CellSize = WorldGen.CellSize;   // metres per grid cell
+        public const float Exaggeration = 1.15f;            // heights drawn a little taller than true
+        public const float VEX = Exaggeration / CellSize;   // drawing units (one per cell) per metre of height
+        public const float DT = 0.15f;                      // simulated seconds per step
+        const float TidePeriod = 600f;
 
         [Header("World")]
         public int size = 1024;
@@ -22,8 +25,10 @@ namespace Terrarium
         public int seed = 0;
 
         [Header("Time")]
-        [Tooltip("Simulation steps per rendered frame.")]
-        [Range(0, 48)] public int stepsPerFrame = 6;
+        [Tooltip("How much faster than real time the water runs. 1 = real time.")]
+        [Range(1, 400)] public float speed = 30;
+        [Tooltip("Most simulation steps in one rendered frame.")]
+        [Range(1, 64)] public int maxStepsPerFrame = 48;
         public bool paused;
 
         [Header("Physics")]
@@ -49,16 +54,18 @@ namespace Terrarium
         public event Action Generated;
         /// <summary>Steps actually run this frame (the frame budget may lower the requested speed).</summary>
         public int StepsThisFrame { get; private set; }
-        float budget = 6, smoothDt = 1f / 60f;
+        float budget = 6, smoothDt = 1f / 60f, stepDebt, flowRate;
+        /// <summary>Simulated seconds per real second actually achieved (smoothed).</summary>
+        public float ActualSpeed => flowRate;
 
         ComputeShader cs;
-        int kFlux, kWater, kErode, kThermal, kBrush, kDerive, kEco, kHeights, kEcoInit;
-        PingPong L1, L2, W, S, P, V;   // V = plant cover (grass, shrubs, broadleaf, conifer)
+        int kFlux, kWater, kErode, kThermal, kBrush, kDerive, kEco, kHeights, kEcoInit, kGround;
+        PingPong L1, L2, W, S, P, V, Q;   // Q = groundwater   // V = plant cover (grass, shrubs, broadleaf, conifer)
         public RenderTexture PlantTex => V?.Cur;
         public RenderTexture DerivedTex => D;
         public RenderTexture Layer2Tex => L2?.Cur;
         RenderTexture F, D, E, E2, E3, Hs;
-        Texture2D G1, G2;
+        Texture2D G1, G2, G3;
         readonly Vector4[] springs = new Vector4[8];
         float ecoTimer; bool ecoPending; int stepCount;
         float relief = 20;   // highest ground above the sea
@@ -82,7 +89,7 @@ namespace Terrarium
                 enabled = false; return;
             }
             kFlux = cs.FindKernel("Flux"); kWater = cs.FindKernel("Water"); kErode = cs.FindKernel("Erode");
-            kThermal = cs.FindKernel("Thermal"); kBrush = cs.FindKernel("Brush"); kDerive = cs.FindKernel("Derive"); kEco = cs.FindKernel("Eco"); kHeights = cs.FindKernel("Heights"); kEcoInit = cs.FindKernel("EcoInit");
+            kThermal = cs.FindKernel("Thermal"); kBrush = cs.FindKernel("Brush"); kDerive = cs.FindKernel("Derive"); kEco = cs.FindKernel("Eco"); kHeights = cs.FindKernel("Heights"); kEcoInit = cs.FindKernel("EcoInit"); kGround = cs.FindKernel("Ground");
             if (seed == 0) seed = UnityEngine.Random.Range(1, 999999);
             if (started) Generate();
         }
@@ -94,10 +101,10 @@ namespace Terrarium
 
         void ReleaseAll()
         {
-            L1?.Release(); L2?.Release(); W?.Release(); S?.Release(); P?.Release(); V?.Release();
-            if (G1) Destroy(G1); if (G2) Destroy(G2); if (E2) E2.Release(); if (E3) E3.Release();
+            L1?.Release(); L2?.Release(); W?.Release(); S?.Release(); P?.Release(); V?.Release(); Q?.Release();
+            if (G1) Destroy(G1); if (G2) Destroy(G2); if (G3) Destroy(G3); if (E2) E2.Release(); if (E3) E3.Release();
             if (F) F.Release(); if (D) D.Release(); if (E) E.Release(); if (Hs) Hs.Release();
-            L1 = L2 = W = S = P = V = null; F = D = E = E2 = E3 = Hs = null; G1 = G2 = null;
+            L1 = L2 = W = S = P = V = Q = null; F = D = E = E2 = E3 = Hs = null; G1 = G2 = G3 = null;
         }
 
         static RenderTexture MakeRT(int n, GraphicsFormat fmt, FilterMode filter = FilterMode.Point)
@@ -142,10 +149,10 @@ namespace Terrarium
                 int k = c * 4;
                 hmax = Mathf.Max(hmax, World.L1[k] + World.L1[k + 1] + World.L1[k + 2] + World.L1[k + 3] + World.L2[k]);
             }
-            relief = Mathf.Max(15f, hmax - seaLevel);
+            relief = Mathf.Max(60f, hmax - seaLevel);
             ReleaseAll();
             N = size;
-            L1 = MakePP(N); L2 = MakePP(N); W = MakePP(N); S = MakePP(N); P = MakePP(N); V = MakePP(N);
+            L1 = MakePP(N); L2 = MakePP(N); W = MakePP(N); S = MakePP(N); P = MakePP(N); V = MakePP(N); Q = MakePP(N);
             F = MakeRT(N, GraphicsFormat.R32G32B32A32_SFloat);
             Hs = MakeRT(N, GraphicsFormat.R32G32_SFloat);
             D = MakeRT(N, GraphicsFormat.R16G16B16A16_SFloat, FilterMode.Bilinear);
@@ -153,8 +160,8 @@ namespace Terrarium
             E = MakeRT(EcoSize, GraphicsFormat.R32G32B32A32_SFloat);
             E2 = MakeRT(EcoSize, GraphicsFormat.R32G32B32A32_SFloat);
             E3 = MakeRT(EcoSize, GraphicsFormat.R32G32B32A32_SFloat);
-            G1 = StaticTex(World.G1); G2 = StaticTex(World.G2);
-            Upload(L1.Cur, World.L1); Upload(L2.Cur, World.L2); Upload(W.Cur, World.W);
+            G1 = StaticTex(World.G1); G2 = StaticTex(World.G2); G3 = StaticTex(World.G3);
+            Upload(L1.Cur, World.L1); Upload(L2.Cur, World.L2); Upload(W.Cur, World.W); Upload(Q.Cur, World.Q);
             Clear(S.Cur); Clear(F); Clear(P.Cur);
             cs.SetInt("uEcoStep", ecoStep);
             tide = World.tide; wave = World.wave;
@@ -166,6 +173,9 @@ namespace Terrarium
             Bind(kEcoInit); cs.SetTexture(kEcoInit, "oV", V.Next); cs.SetTexture(kEcoInit, "oL2", L2.Next);
             cs.Dispatch(kEcoInit, Groups, Groups, 1);
             V.Swap(); L2.Swap();
+            // let the water find its level before the first frame: flows, lakes and springs settle
+            for (int i = 0; i < SettleSteps; i++) Step(settling: true);
+            SimTime = 0;
             Derive();
             RequestEco();
             PublishGlobals();
@@ -183,10 +193,18 @@ namespace Terrarium
             float raw = Mathf.Min(Time.unscaledDeltaTime, .25f);
             smoothDt = Mathf.Lerp(smoothDt, raw, .1f);
             if (smoothDt > 1f / 30f) budget = Mathf.Max(1, budget * .93f);
-            else if (smoothDt < 1f / 40f) budget = Mathf.Min(stepsPerFrame, budget + .5f);
-            budget = Mathf.Min(budget, stepsPerFrame);
-            StepsThisFrame = paused ? 0 : Mathf.Max(1, Mathf.FloorToInt(budget));
-            if (!paused)
+            else if (smoothDt < 1f / 40f) budget = Mathf.Min(maxStepsPerFrame, budget + .5f);
+            budget = Mathf.Min(budget, maxStepsPerFrame);
+            // speed is a multiple of real time: at 1 the water moves exactly as fast as real water
+            if (paused) { StepsThisFrame = 0; stepDebt = 0; }
+            else
+            {
+                stepDebt += speed * Mathf.Min(Time.unscaledDeltaTime, .1f) / DT;
+                StepsThisFrame = Mathf.Min(Mathf.FloorToInt(stepDebt), Mathf.Max(1, Mathf.FloorToInt(budget)));
+                stepDebt = Mathf.Min(stepDebt - StepsThisFrame, 2);   // don't bank steps the budget refused
+            }
+            flowRate = Mathf.Lerp(flowRate, StepsThisFrame * DT / Mathf.Max(1e-3f, Time.unscaledDeltaTime), .05f);
+            if (StepsThisFrame > 0)
             {
                 Climate.Step(DT * StepsThisFrame, SimTime);
                 for (int i = 0; i < StepsThisFrame; i++) Step();
@@ -210,8 +228,9 @@ namespace Terrarium
             cs.SetFloat("uWave", wave + Climate.wave);
             cs.SetFloat("uDt", DT);
             cs.SetFloat("uTemp", Climate.temp);
-            // Peaks are about 16 C colder than the shore whatever the map size, so every world has a snowline.
-            cs.SetFloat("uLapse", 16f / relief);
+            // Air cools about 6.5 C for every 1000 m of height (the standard lapse rate).
+            cs.SetFloat("uLapse", .0065f);
+            cs.SetFloat("uCell", CellSize);
             cs.SetFloat("uTMean", Climate.meanTemp);
             cs.SetFloat("uRelief", relief);
             cs.SetFloat("uOro", 1.5f);
@@ -232,7 +251,8 @@ namespace Terrarium
             if (s) cs.SetTexture(k, "S", S.Cur);
             cs.SetTexture(k, "Hs", Hs);
             cs.SetTexture(k, "P", P.Cur);
-            cs.SetTexture(k, "G1", G1); cs.SetTexture(k, "G2", G2);
+            cs.SetTexture(k, "G1", G1); cs.SetTexture(k, "G2", G2); cs.SetTexture(k, "G3", G3);
+            cs.SetTexture(k, "Q", Q.Cur);
             cs.SetTexture(k, "V", V.Cur);
         }
 
@@ -243,7 +263,9 @@ namespace Terrarium
         }
 
         /// <summary>Advance the physical world by one fixed step.</summary>
-        public void Step()
+        public void Step() => Step(false);
+        const int SettleSteps = 240;
+        void Step(bool settling)
         {
             SetUniforms();
             int g = Groups;
@@ -259,9 +281,16 @@ namespace Terrarium
             // 3. erosion, deposition, vegetation, snow
             Bind(kErode);
             cs.SetTexture(kErode, "oL1", L1.Next); cs.SetTexture(kErode, "oL2", L2.Next); cs.SetTexture(kErode, "oS", S.Next); cs.SetTexture(kErode, "oW", W.Next); cs.SetTexture(kErode, "oP", P.Next); cs.SetTexture(kErode, "oV", V.Next);
-            cs.SetFloat("uKc", .022f); cs.SetFloat("uEro", erosion); cs.SetFloat("uGrow", growth * Climate.grow);
+            cs.SetFloat("uKc", .022f); cs.SetFloat("uEro", settling ? 0 : erosion); cs.SetFloat("uGrow", growth * Climate.grow);
+            cs.SetFloat("uWeather", settling ? 0 : .00006f * erosion);   // bare rock: about 15 cm of soil a year
             cs.Dispatch(kErode, g, g, 1);
             L1.Swap(); L2.Swap(); S.Swap(); W.Swap(); P.Swap(); V.Swap();
+            // 3b. groundwater: soaking in, creeping downhill underground, seeping out as springs
+            Bind(kGround);
+            cs.SetTexture(kGround, "oW", W.Next); cs.SetTexture(kGround, "oQ", Q.Next);
+            cs.SetFloat("uGwK", settling ? .6f : .15f);
+            cs.Dispatch(kGround, g, g, 1);
+            W.Swap(); Q.Swap();
             // 4. slumping of steep slopes (slow process: every other step, twice as strong)
             if ((stepCount++ & 1) == 0)
             {
@@ -371,7 +400,7 @@ namespace Terrarium
             float half = N * .5f, stepLen = Mathf.Max(1f, N / 512f);
             float Above(Vector3 p) => p.y - SurfaceAt(p.x + half, p.z + half) * VEX;
             // start where the ray enters the map's bounding box
-            var b = new Bounds(new Vector3(0, 100 * VEX, 0), new Vector3(N, 220 * VEX, N));
+            var b = new Bounds(new Vector3(0, (relief + seaLevel) * .5f * VEX, 0), new Vector3(N, (relief + seaLevel + 40) * VEX, N));
             if (!b.IntersectRay(ray, out float t0)) return false;
             Vector3 prev = ray.GetPoint(t0); float fPrev = Above(prev);
             for (float t = t0 + stepLen; t < t0 + N * 4; t += stepLen)
@@ -398,7 +427,9 @@ namespace Terrarium
             Shader.SetGlobalTexture("_TW", W.Cur); Shader.SetGlobalTexture("_TS", S.Cur);
             Shader.SetGlobalTexture("_TD", D);
             Shader.SetGlobalTexture("_TP", P.Cur);
-            Shader.SetGlobalTexture("_TV", V.Cur);
+            Shader.SetGlobalTexture("_TV", V.Cur); Shader.SetGlobalTexture("_TQ", Q.Cur);
+            Shader.SetGlobalTexture("_TG3", G3);
+            Shader.SetGlobalFloat("_TFlowRate", paused ? 0 : flowRate);
             Shader.SetGlobalTexture("_TG1", G1); Shader.SetGlobalTexture("_TG2", G2);
             Shader.SetGlobalInt("_TN", N);
             Shader.SetGlobalFloat("_TSea", seaLevel);
@@ -408,9 +439,9 @@ namespace Terrarium
             Shader.SetGlobalFloat("_TRT", Time.time);
             Shader.SetGlobalFloat("_TLight", Climate.light);
             Shader.SetGlobalFloat("_TCloud", Climate.cloud);
-            Shader.SetGlobalFloat("_TFlash", Climate.flash * .5f);
+            Shader.SetGlobalFloat("_TFlash", 0);   // lightning off for now
             Shader.SetGlobalFloat("_TVEX", VEX);
-            Shader.SetGlobalFloat("_TMaxY", (relief + seaLevel + 40f) * VEX);   // shadow rays stop once above every peak
+            Shader.SetGlobalFloat("_TMaxY", (relief + seaLevel + 60f) * VEX);   // shadow rays stop once above every peak
             Shader.SetGlobalVector("_TSun", new Vector3(-.55f, .62f, .42f).normalized);
             Shader.SetGlobalVector("_TGrass", Climate.grass);
         }

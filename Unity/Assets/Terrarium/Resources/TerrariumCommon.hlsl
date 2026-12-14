@@ -3,7 +3,7 @@
 #include "TerrariumGeo.hlsl"
 
 // Global state set by TerrariumSim each frame (Shader.SetGlobal*).
-Texture2D<float4> _TL1, _TL2, _TW, _TS, _TD, _TP, _TG1, _TG2, _TV;
+Texture2D<float4> _TL1, _TL2, _TW, _TS, _TD, _TP, _TG1, _TG2, _TG3, _TV, _TQ;
 SamplerState sampler_linear_clamp;
 int _TN;
 float _TSea, _TTide, _TWave, _TT, _TRT, _TLight, _TCloud, _TFlash, _TVEX;
@@ -13,7 +13,8 @@ float _TMaxY;     // world height above every peak (shadow march stops there)
 float _TGeoView;
 float4 _TLeaf;    // broadleaf foliage colour (rgb) and how much is on the trees (a)
 float _TAutumn;
-float _TTrees;    // 1 when trees are drawn as models; otherwise the terrain paints the canopy   // 0..1 how far autumn colours have turned  // 1 = prospector's map: bedrock and ore bodies in flat colours
+float _TTrees;
+float _TFlowRate;  // simulated seconds per real second, for drifting surface textures    // 1 when trees are drawn as models; otherwise the terrain paints the canopy   // 0..1 how far autumn colours have turned  // 1 = prospector's map: bedrock and ore bodies in flat colours
 
 // Per-draw (MaterialPropertyBlock): chunk origin in cells and vertex step.
 float4 _Chunk;    // origin x, origin z, step, unused
@@ -79,21 +80,32 @@ float3 toOut(float3 c)
     return c;
 }
 // Colour of bedrock of a given type; y is elevation (m), f the position inside the band cycle.
-float3 rockColour(int band, float f, float2 xz, float y)
+float3 rockBase(int band, float id, float2 xz, float y)
 {
     float n1 = tnoise(xz * 0.9), n2 = tnoise(xz * 4.1), n3 = tnoise(xz * 11.0);
+    float t = stratHash(id, 5.0), t2 = stratHash(id, 6.0);   // each formation has its own shade
+    float bed = 2.5 + 4.5 * t2;                                // and its own bedding thickness
     float3 c;
     if (band == ROCK_GRANITE)
         c = lerp(float3(0.68, 0.60, 0.57), float3(0.42, 0.40, 0.41), step(0.62, n2)) * (0.86 + 0.18 * n3) + float3(0.05, 0.04, 0.04) * step(0.8, n3);
     else if (band == ROCK_SANDSTONE)
-        c = float3(0.74, 0.56, 0.40) * (0.86 + 0.16 * n1) * (0.93 + 0.07 * sin(y * 7.0 + n1 * 2.0));
+        c = lerp(float3(0.78, 0.60, 0.42), float3(0.64, 0.50, 0.40), t) * (0.88 + 0.14 * n1) * (0.95 + 0.05 * sin(y * 6.283 / bed + n1 * 2.0));
     else if (band == ROCK_SHALE)
-        c = float3(0.40, 0.39, 0.40) * (0.85 + 0.12 * n1) * (0.9 + 0.1 * sin(y * 16.0 + n2));
+        c = lerp(float3(0.42, 0.41, 0.42), float3(0.46, 0.40, 0.36), t) * (0.87 + 0.12 * n1) * (0.94 + 0.06 * sin(y * 6.283 / (bed * 0.4) + n2));
     else
-        c = float3(0.70, 0.68, 0.62) * (0.88 + 0.12 * n1) * (0.95 + 0.05 * sin(y * 4.0));
-    // a thin darker parting at each band boundary
-    float edge = min(abs(f - 3.5), min(abs(f - 6.0), min(f, BandPeriod - f)));
-    if (band != ROCK_GRANITE) c *= lerp(0.78, 1.0, smoothstep(0.0, 0.18, edge));
+        c = lerp(float3(0.72, 0.70, 0.64), float3(0.66, 0.66, 0.62), t) * (0.9 + 0.1 * n1) * (0.96 + 0.04 * sin(y * 6.283 / bed));
+    return c;
+}
+// Colour of the bedrock. Contacts between formations are gradational over a couple of metres,
+// as most real ones are, rather than ruled lines.
+float3 rockColour(int band, float f, float id, float thick, float fac, float2 xz, float y)
+{
+    float3 c = rockBase(band, id, xz, y);
+    if (band == ROCK_GRANITE) return c;
+    float below = f * thick, above = (1 - f) * thick;
+    float w = 2.2 + 1.5 * tnoise(xz * 0.37);
+    if (below < w) c = lerp(c, rockBase(formationType(id - 1, fac), id - 1, xz, y), 0.5 * (1 - below / w));
+    if (above < w) c = lerp(c, rockBase(formationType(id + 1, fac), id + 1, xz, y), 0.5 * (1 - above / w));
     return c;
 }
 
