@@ -170,6 +170,13 @@ namespace Terrarium
             var nAuP = new Noise(seed + 707); var nFl = new Noise(seed + 708); var nw = new Noise(seed + 709);
             var nFac = new Noise(seed + 710); var nTh = new Noise(seed + 711);
             float facAng = r.Next() * 6.283f;   // direction of the old shoreline: sea-laid rock on one side, river-laid on the other
+            // One fault crosses the region: the rock along it is shattered (a damage zone that weathers
+            // and erodes fast and lets water in), and the block on one side rises in earthquakes.
+            // Joints (fractures) are denser in brittle rock near granite and vary regionally.
+            var nJ = new Noise(seed + 712); var nFw = new Noise(seed + 713);
+            float fAng = r.Next() * 3.1416f, fx = .3f + .4f * r.Next(), fz = .3f + .4f * r.Next();
+            float fSin = Mathf.Sin(fAng), fCos = Mathf.Cos(fAng);
+            float domeX = .3f + .4f * r.Next(), domeZ = .3f + .4f * r.Next();
 
             // Granite plutons: 2-3 bodies, centred on high ground (hard granite is why it stands high).
             int plutons = 2 + (r.Next() > .5f ? 1 : 0);
@@ -211,7 +218,13 @@ namespace Terrarium
                     // facies and thickness change slowly across the region
                     float fac = Mathf.Clamp01(.5f + .9f * ((u - .5f) * Mathf.Cos(facAng) + (v - .5f) * Mathf.Sin(facAng)) + .7f * (nFac.Fbm(u * 2.2f, v * 2.2f, 3) - .0f));
                     float th = .55f + 1.1f * Mathf.Clamp01(.5f + nTh.Fbm(u * 1.7f, v * 1.7f, 3));
-                    st.G3[c] = fac; st.G3[c + 1] = th;
+                    float sd = (u - fx) * fSin - (v - fz) * fCos + .025f * nFw.Fbm(u * 5, v * 5, 3);   // wavy fault trace
+                    float damage = Mathf.Exp(-Math.Abs(sd) * N / 18f);
+                    float joints = Mathf.Clamp01(.3f + .35f * nJ.Fbm(u * 6, v * 6, 4) + .2f * Sm(.0f, .4f, gran));
+                    float frac = Mathf.Clamp01(joints + .75f * damage);
+                    float side = Sm(-.004f, .004f, sd);
+                    float dome = Mathf.Clamp01(1 - Mathf.Sqrt(Sq(u - domeX) + Sq(v - domeZ)) / .7f);
+                    st.G3[c] = fac; st.G3[c + 1] = th; st.G3[c + 2] = frac; st.G3[c + 3] = .5f * dome + .5f * side;
                     float coal = Sm(.08f, .35f, nb.Fbm(u * 1.3f + 3, v * 1.3f, 3));
                     float iron = Sm(.12f, .4f, nb.Fbm(u * 1.5f - 7, v * 1.5f + 2, 3));
                     st.G1[c] = off; st.G1[c + 1] = gran; st.G1[c + 2] = coal; st.G1[c + 3] = iron;

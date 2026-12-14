@@ -14,8 +14,8 @@ namespace Terrarium
         public bool hidden;
         public bool geologyView;   // colours the land by bedrock and ore bodies, like a prospector's map
 
-        enum Tool { Look, Sand, Clay, Gravel, Dig, Smooth, Water, Spring, Drain }
-        static readonly string[] ToolNames = { "Look", "Sand", "Clay", "Gravel", "Dig", "Smooth", "Water", "Spring", "Drain" };
+        enum Tool { Look, Sand, Clay, Gravel, Dig, Smooth, Water, Spring, Drain, Fire }
+        static readonly string[] ToolNames = { "Look", "Sand", "Clay", "Gravel", "Dig", "Smooth", "Water", "Spring", "Drain", "Fire" };
         static readonly int[] Sizes = { 512, 1024, 2048 };
 
         TerrariumSim sim;
@@ -73,6 +73,7 @@ namespace Terrarium
                         case Tool.Water: sim.Brush(4, amt * .6f, 0, hit.x, hit.z, brushSize); break;
                     }
                 }
+                if (m.leftButton.wasPressedThisFrame && tool == Tool.Fire) sim.Ignite(hit.x, hit.z, Mathf.Max(2, brushSize * .3f));
                 if (m.leftButton.wasPressedThisFrame && (tool == Tool.Spring || tool == Tool.Drain))
                 {
                     float rs = sim.N / 384f, rr = Mathf.Sqrt(rs);
@@ -109,10 +110,16 @@ namespace Terrarium
             var cl = sim.Climate;
             float peakC = cl.temp - .0065f * sim.Relief;
             string spd = sim.paused ? "Paused" : SpeedText(sim.ActualSpeed) + (sim.ActualSpeed < sim.speed * .8f ? $" (asked {SpeedText(sim.speed)})" : "");
-            string status = $"Year {cl.Year}   {cl.SeasonName}   {F(cl.temp)}°F (peaks {F(peakC)}°F)   {cl.WeatherName}   {spd}   {Mathf.RoundToInt(fps)} fps";
-            hud = new Rect(W / 2 - 320, 10, 640, 34);
+            string status = $"Year {cl.Year}   {cl.SeasonName}   {F(cl.temp)}°F (peaks {F(peakC)}°F)   {cl.WeatherName}, wind {Mathf.RoundToInt(cl.windSpeed * 2.237f)} mph from the {Compass(-cl.windDir)}   {spd}   {Mathf.RoundToInt(fps)} fps";
+            hud = new Rect(W / 2 - 420, 10, 840, 34);
             GUI.Box(hud, GUIContent.none, box);
             GUI.Label(new Rect(hud.x + 14, hud.y + 7, hud.width - 28, 22), status, label);
+            if (cl.lastEvent.Length > 0 && sim.SimTime - cl.lastEventTime < 40 * Mathf.Max(1, sim.speed))
+            {
+                var er = new Rect(W / 2 - 260, 50, 520, 30);
+                GUI.Box(er, GUIContent.none, box);
+                GUI.Label(new Rect(er.x + 14, er.y + 5, er.width - 28, 22), cl.lastEvent, label);
+            }
 
             // ---- control panel
             // the panel fits the window; if the window is short it scrolls
@@ -143,11 +150,24 @@ namespace Terrarium
             float ls = GUILayout.HorizontalSlider(Mathf.Log(sim.speed, 400f), 0, 1);
             sim.speed = Mathf.Max(1, Mathf.Round(Mathf.Pow(400f, ls)));
             GUILayout.EndHorizontal();
+            // landscape time: how many years of rock, soil and forest change pass per year of seasons
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"Landscape ×{sim.landscapeTime:0}", label, GUILayout.Width(120));
+            float lt = GUILayout.HorizontalSlider(Mathf.Log(sim.landscapeTime, 2000f), 0, 1);
+            sim.landscapeTime = Mathf.Max(1, Mathf.Round(Mathf.Pow(2000f, lt)));
+            GUILayout.EndHorizontal();
+            GUILayout.Label("Water runs in real time; rock, soil and forests change this many years per year of seasons.", small);
             cl.auto = GUILayout.Toggle(cl.auto, " Seasonal weather");
             Slider($"Climate {F(cl.meanTemp)}°F", ref cl.meanTemp, -2, 22);
             Slider("Extra rain", ref sim.extraRain, 0, 1);
             Slider("Erosion", ref sim.erosion, 0, 3);
             Slider("Plant growth", ref sim.growth, 0, 3);
+            Slider($"Uplift {sim.upliftMm:0.#} mm/yr", ref sim.upliftMm, 0, 10);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Earthquake")) sim.Earthquake(6.2f + Random.value * .8f);
+            var view = GetComponent<TerrariumView>();
+            if (view) view.drawClouds = GUILayout.Toggle(view.drawClouds, "Clouds", "Button");
+            GUILayout.EndHorizontal();
 
             GUILayout.Space(8);
             GUILayout.Label("Shape the land (optional)", head);
@@ -164,7 +184,15 @@ namespace Terrarium
             Inspector(W);
         }
 
-        const float PanelHeight = 700;
+        const float PanelHeight = 820;
+        static string Compass(Vector2 d)
+        {
+            // map +x is east, +z (cells) is south on screen? Use the sun: it is in the south at noon, toward (-x, +z).
+            var south = new Vector2(-.55f, .42f).normalized; var east = new Vector2(south.y, -south.x);
+            float a = Mathf.Atan2(Vector2.Dot(d, east), -Vector2.Dot(d, south)) * Mathf.Rad2Deg;   // 0 = north, 90 = east
+            string[] names = { "north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest" };
+            return names[((Mathf.RoundToInt(a / 45f) % 8) + 8) % 8];
+        }
         Vector2 panelScroll;
         static int F(float celsius) => Mathf.RoundToInt(celsius * 9f / 5f + 32f);
         static string SpeedText(float x) => x < 1.5f ? "Real time" : x < 10 ? $"{x:0.#}x" : $"{x:0}x";
@@ -187,9 +215,12 @@ namespace Terrarium
             int ore = Mathf.RoundToInt(e2.y);
             if (ore > 0) lines.Add(Ores[Mathf.Clamp(ore, 0, 6)] + (e2.z > .5f ? " (rich)" : ""));
             if (e2.w > .01f) lines.Add("Specks of gold in the river gravel");
+            bool soilOk = sim.SoilAt(hit.x, hit.z, out var e4, out var e5);
+            var plz = sim.PlantsAt(hit.x, hit.z);
+            if (soilOk) lines.Insert(0, Zone(e, e4, e5, plz, hit.y, mat));
             if (e.y <= .05f)
             {
-                var pl = sim.PlantsAt(hit.x, hit.z);
+                var pl = plz;
                 float trees = pl.z + pl.w;
                 if (trees > .45f) lines.Add((pl.z > pl.w * 2 ? "Broadleaf woodland" : pl.w > pl.z * 2 ? "Conifer forest" : "Mixed woodland") + (trees > .8f ? ", dense" : ""));
                 else if (trees > .12f) lines.Add("Scattered " + (pl.z > pl.w ? "broadleaf trees" : "pines") + (pl.y > .3f ? " and scrub" : ""));
@@ -197,10 +228,52 @@ namespace Terrarium
                 else if (pl.x > .4f) lines.Add(hit.y - sim.seaLevel > sim.Relief * .7f ? "Alpine meadow" : "Grassland");
                 else if (pl.x > .1f) lines.Add("Thin grass");
             }
+            if (soilOk && e.y <= .05f)
+            {
+                string acid = e4.w < 4.8f ? "very acid" : e4.w < 5.8f ? "acid" : e4.w < 6.8f ? "neutral" : "alkaline";
+                string humus = e4.z > 2.2f ? "peaty" : e4.z > 1.1f ? "rich in humus" : e4.z > .4f ? "some humus" : "raw, little humus";
+                string soilTxt = mat == 0 ? "No soil" : $"Soil {humus}, pH {e4.w:0.0} ({acid})";
+                if (e5.x > .5f) soilTxt += ", permafrost";
+                if (e4.y > .9f) soilTxt += ", waterlogged";
+                lines.Add(soilTxt);
+                if (e5.z > 5 && plz.z + plz.w > .15f) lines.Add($"Trees about {Mathf.RoundToInt(e5.z / 5) * 5} years old");
+                if (e5.w > .2f) lines.Add("Boulders strewn across the ground");
+            }
+            var air = sim.Air.At(sim.N, hit.x, hit.z);
+            if (air.z > .3f) lines.Add($"{(sim.Climate.temp - .0065f * (hit.y - sim.seaLevel) < .5f ? "Snowing" : "Raining")} {air.z / 25.4f:0.00} in/h");
             float h = 22 + lines.Count * 20;
             var r = new Rect(12, Screen.height / UiScale - h - 12, 330, h);
             GUI.Box(r, GUIContent.none, box);
             for (int i = 0; i < lines.Count; i++) GUI.Label(new Rect(r.x + 12, r.y + 10 + i * 20, r.width - 24, 20), lines[i], i == 0 ? label : small);
+        }
+
+        // The kind of place this is, read from what the simulation grew here (nothing is painted on).
+        string Zone(Vector4 e, Vector4 e4, Vector4 e5, Vector4 pl, float y, int mat)
+        {
+            float tm = sim.Climate.meanTemp - .0065f * (y - sim.seaLevel);
+            float trees = pl.z + pl.w, low = pl.x + pl.y;
+            if (e4.x > 3) return e4.x > 40 ? "Glacier" : "Glacier snout and moraine";
+            if (e5.y > 1) return "Wildfire burning";
+            if (e.y > 1.5f) return "Lake or river";
+            if (e.y > .3f) return "Shallows and flooded ground";
+            if (tm < -3 && trees < .05f && low < .2f) return "Nival zone: rock, snow and ice";
+            if ((mat == 2 || mat == 0) && e5.w > .2f && trees < .2f) return "Scree and talus slope";
+            if (e4.y > .93f && e4.z > 2 && trees < .3f) return "Peat bog";
+            if (e4.y > .93f && low > .3f && trees < .3f) return "Wetland";
+            if (e5.y > .35f) return trees > .2f ? "Burned forest, regrowing" : "Fresh burn scar";
+            if (trees < .1f && low > .2f && tm < 1.5f) return "Alpine tundra";
+            if (trees >= .08f && trees < .45f && tm < 3.5f) return "Treeline ecotone, stunted krummholz";
+            if (trees >= .45f)
+            {
+                if (e4.y > .8f && pl.z >= pl.w) return "Riparian woodland";
+                if (pl.w > pl.z * 1.5f) return tm < 5 ? "Subalpine conifer forest" : "Montane conifer forest";
+                if (pl.z > pl.w * 1.5f) return "Broadleaf forest";
+                return "Mixed montane forest";
+            }
+            if (mat == 0 && low < .15f) return "Bare rock";
+            if (pl.y > .35f) return "Shrubland";
+            if (low > .2f) return "Grassland";
+            return mat == 3 && e.z < .1f ? "Bare sand" : "Sparse ground";
         }
 
         void Slider(string name, ref float v, float lo, float hi)

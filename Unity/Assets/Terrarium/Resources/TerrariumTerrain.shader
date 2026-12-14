@@ -31,7 +31,7 @@ Shader "Terrarium/Terrain"
                 int2 p = int2(cell);
                 float4 a = tload(_TL1, p), b = tload(_TL2, p);
                 float d = tload(_TW, p).x;
-                float h = a.x + a.y + a.z + a.w + b.x + b.w * 4.0;   // snowpack drawn with thickness
+                float h = a.x + a.y + a.z + a.w + b.x + b.w * 4.0 + tload(_TC, p).x;   // snowpack drawn with thickness, glacier ice
                 int s = (int)stp;
                 o.nor = normalize(float3((H(p - int2(s, 0)) - H(p + int2(s, 0))) * _TVEX / stp, 2,
                                          (H(p - int2(0, s)) - H(p + int2(0, s))) * _TVEX / stp));
@@ -93,10 +93,28 @@ Shader "Terrarium/Terrain"
                     canopy = lerp(canopy, float3(0.88, 0.9, 0.93), smoothstep(0.001, 0.025, i.misc.w) * 0.6);
                     col = lerp(col, canopy, smoothstep(0.05, 0.6, tw) * 0.92);
                 }
+                // burn scars: blackened ground and ash, greening over as grass returns
+                float4 xx = _TX.SampleLevel(sampler_linear_clamp, guv, 0);
+                col = lerp(col, float3(0.14, 0.13, 0.12) * (0.75 + 0.5 * n2), smoothstep(0.1, 0.7, xx.y) * 0.85 * (1 - smoothstep(0.3, 0.8, pv.x)));
+                // mires: flat ground that never drains, sedge and peat
+                float4 gq = _TQ.SampleLevel(sampler_linear_clamp, guv, 0);
+                float bog = smoothstep(0.92, 1.0, gq.x / max(gq.y, 0.05)) * smoothstep(0.9, 0.98, n.y) * smoothstep(0.05, 0.4, pv.x) * smoothstep(0.5, 0.05, i.info.z);
+                col = lerp(col, float3(0.36, 0.36, 0.20) * (0.75 + 0.4 * nz), bog * 0.55);
                 col *= lerp(1, 0.66, saturate(i.info.y));
                 float hh = i.misc.z;
                 col *= lerp(0.8, 1, smoothstep(_TSea + _TTide - 0.2, _TSea + _TTide + 1.6, hh)) * (0.94 + 0.1 * smoothstep(_TSea + 3, _TSea + 9, hh));
                 float dw = i.info.z;
+                // glacier ice: blue-white, crevassed, grey where it carries rock debris
+                float4 cx = _TC.SampleLevel(sampler_linear_clamp, guv, 0);
+                float iceA = smoothstep(0.3, 2.5, cx.x);
+                if (iceA > 0)
+                {
+                    float crev = smoothstep(0.035, 0, abs(tnoise(xz * float2(0.35, 1.4)) - 0.5)) * smoothstep(20, 60, cx.x);
+                    float3 iceC = lerp(float3(0.80, 0.87, 0.92), float3(0.52, 0.66, 0.78), smoothstep(10, 120, cx.x)) * (0.92 + 0.1 * n2);
+                    iceC = lerp(iceC, float3(0.25, 0.32, 0.38), crev * 0.7);
+                    iceC = lerp(iceC, grav * 0.85, saturate(cx.y / max(cx.x, 0.2) * 10));
+                    col = lerp(col, iceC, iceA);
+                }
                 col = lerp(col, float3(0.93, 0.95, 0.98) * (0.92 + 0.08 * n2), smoothstep(0.001, 0.025, i.misc.w + n3 * 0.004) * smoothstep(0.2, 0.6, n.y));
                 col *= lerp(float3(1, 1, 1), float3(0.72, 0.9, 0.93), smoothstep(0, 2.5, dw));
                 if (_TGeoView > 0.5)
@@ -120,6 +138,8 @@ Shader "Terrarium/Terrain"
                 lit += float3(1.0, 0.82, 0.35) * sparkle * 1.6 * (0.3 + 0.7 * dif * sh);
                 lit *= 0.82 + 0.18 * _TLight;
                 lit += col * _TFlash;
+                // fire: glowing front and embers
+                if (xx.x > 0.02) lit += float3(1.0, 0.33, 0.05) * xx.x * (1.4 + 1.2 * tnoise(xz * 3 + _TT * 4)) * (0.7 + 0.3 * sin(_TT * 9 + n3 * 20));
                 lit = tmarks(lit, xz);
                 return float4(toOut(lit), 1);
             }

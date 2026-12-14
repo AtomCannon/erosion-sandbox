@@ -1,0 +1,114 @@
+// The atmosphere over the terrarium, on a coarse grid (256 x 256).
+//
+// A = (water vapour in the column (mm), cloud water (mm), rain at the ground (mm per hour), lift (m/s))
+//
+// Moist air arrives on the wind from the upwind edge and is carried across the map. Wherever it is
+// forced to rise it cools, and once it can no longer hold its water, clouds form:
+//   - over high ground facing the wind (orographic lift), so windward slopes are the wettest,
+//   - along fronts, broad bands of rising air that sweep through with the weather,
+//   - in convective cells, warm bubbles that grow into showers and thunderstorms in summer,
+//     preferring sunny high ground.
+// Cloud water turns into rain faster where the lift is strong. Air sinking down the lee side warms
+// and dries, so clouds there evaporate and the far side of a range lies in a rain shadow.
+// Lakes, wet ground and forests give some vapour back.
+#pragma kernel Air
+
+Texture2D<float4> A;          // previous state
+RWTexture2D<float4> oA;
+Texture2D<float4> D;          // simulation's derived texture: x = ground (+snow) height in metres
+Texture2D<float4> V;          // plant cover
+Texture2D<float4> W;          // surface water
+SamplerState sampler_linear_clamp;
+
+int M;              // air grid cells per side
+int N;              // simulation grid cells per side
+float uCellA;       // metres per air cell
+float uDtA;         // seconds of weather this step
+float4 uWindA;      // direction x, z, speed (m/s), 0
+float uTempA, uLapseA, uSeaA, uRelief;
+float uRH;          // humidity of the air arriving on the wind, 0..1
+float uFront;       // 0..1 strength of frontal lifting
+float uConv;        // 0..1 strength of convection
+float uTimeA;       // weather time (s)
+float uLapseK;      // how much faster the weather runs than the water
+float2 uOffsetA;    // how far the wind has carried the air since the start (m)
+
+float hashA(float2 p) { p = frac(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return frac(p.x * p.y); }
+float noiseA(float2 p)
+{
+    float2 i = floor(p), f = frac(p); f = f * f * (3 - 2 * f);
+    return lerp(lerp(hashA(i), hashA(i + float2(1, 0)), f.x), lerp(hashA(i + float2(0, 1)), hashA(i + 1), f.x), f.y);
+}
+float fbmA(float2 p) { return noiseA(p) * 0.5 + noiseA(p * 2.03 + 3.1) * 0.3 + noiseA(p * 4.1 + 7.7) * 0.2; }
+// water vapour a column can hold (mm of precipitable water) at a surface temperature
+float qs(float t) { return 40 * exp(0.06 * (t - 20)); }
+float groundAt(float2 uv) { return D.SampleLevel(sampler_linear_clamp, uv, 0).x; }
+
+[numthreads(8, 8, 1)]
+void Air(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy);
+    if (p.x >= M || p.y >= M) return;
+    float2 wind = uWindA.xy * uWindA.z;              // m/s
+    float2 pc = float2(p) + 0.5;
+    float2 back = pc - wind * uDtA / uCellA;         // where this air was a moment ago
+    float2 buv = back / M;
+    float tSea = uTempA;
+    float4 a;
+    // cells on the upwind edges take in fresh air from beyond the map
+    bool inflow = (wind.x > 0.1 && back.x < 1) || (wind.x < -0.1 && back.x > M - 1) || (wind.y > 0.1 && back.y < 1) || (wind.y < -0.1 && back.y > M - 1);
+    if (inflow)
+    {
+        // fresh air from beyond the map: humid, maybe already cloudy along a front
+        float2 wpos = back * uCellA;
+        float fr = smoothstep(0.45, 0.7, fbmA((wpos - uOffsetA) / 9000 + float2(0.0, uTimeA * 0.00002)));
+        a = float4(uRH * qs(tSea), uFront * fr * 1.2, 0, 0);
+    }
+    else a = A.SampleLevel(sampler_linear_clamp, buv, 0);
+
+    float2 uv = pc / M;
+    float du = 3.0 / M;   // slope over about 150 m at 2048 (the scale air responds to)
+    float hg = groundAt(uv);
+    float2 grad = float2(groundAt(uv + float2(du, 0)) - groundAt(uv - float2(du, 0)), groundAt(uv + float2(0, du)) - groundAt(uv - float2(0, du))) / (2 * uCellA);
+    // Vapour is counted against what a column of sea-level air can hold. Air carried over high
+    // ground is not squeezed out by the ground itself; it clouds over because it is lifted (below),
+    // and the cooler, thinner air over the heights holds a little less.
+    float cap = qs(tSea) * (1 - 0.2 * saturate((hg - uSeaA) / 2000));
+
+    // ---- what makes the air rise or sink here
+    float oro = clamp(dot(wind, grad), -3, 3);                             // up the windward slope, down the lee
+    float2 wp = pc * uCellA - uOffsetA;                                    // features ride on the wind
+    float front = uFront * smoothstep(0.42, 0.72, fbmA(wp / 9000 + float2(0.0, uTimeA * 0.00002))) * 0.6;
+    // convective cells: they bubble up, live for a while and die, more over warm high ground
+    float life = uTimeA / 900;
+    float cellN = lerp(fbmA(wp / 1800 + floor(life) * 7.3), fbmA(wp / 1800 + floor(life + 1) * 7.3), smoothstep(0, 1, frac(life)));
+    float conv = uConv * smoothstep(0.6, 0.82, cellN + 0.12 * saturate((hg - uSeaA) / max(uRelief, 1))) * 2.5;
+    float lift = oro + front + conv;
+    a.w = lerp(a.w, lift, saturate(uDtA / 60));
+
+    // ---- condensation and evaporation of cloud
+    float rhc = 1 - 0.22 * saturate(a.w) + 0.35 * saturate(-a.w * 0.8);   // rising air clouds over sooner, sinking air dries out
+    float ex = a.x - rhc * cap;
+    if (ex > 0) { float c = ex * saturate(uDtA / 25); a.x -= c; a.y += c; }
+    else { float e = min(a.y, -ex * saturate(uDtA / 40)); a.y -= e; a.x += e; }
+
+    // ---- rain: cloud droplets grow into drops, much faster in strong updrafts
+    float pr = max(0, a.y - 0.35) * saturate(uDtA * (0.0015 + 0.008 * saturate(a.w)));
+    a.y -= pr;
+    // mm per hour at the ground; the weather runs as a time-lapse, so the same storm's rain is
+    // spread at its real intensity rather than squeezed into the shorter time
+    float rate = pr / max(uDtA, 1e-3) * 3600 / uLapseK;
+    // some of the rain evaporates on the way down through dry sinking air
+    rate *= 1 - 0.5 * saturate(-a.w);
+    a.z = lerp(a.z, rate, saturate(uDtA / 20));
+
+    // ---- vapour from the ground: open water, wet soil and forests breathe moisture back
+    float2 suv = uv;
+    float4 vv = V.SampleLevel(sampler_linear_clamp, suv, 0);
+    float water = saturate(W.SampleLevel(sampler_linear_clamp, suv, 0).x * 4);
+    float src = 0.25 + 0.6 * water + 0.35 * saturate(vv.z + vv.w);
+    a.x += (uRH * cap - a.x) * saturate(uDtA / 7200) * src * step(a.x, uRH * cap);
+    a = max(a, float4(0, 0, 0, -9));
+    if ((asuint(a.x + a.y + a.z + a.w) & 0x7fffffff) >= 0x7f800000) a = float4(uRH * cap, 0, 0, 0);
+    oA[p] = a;
+}

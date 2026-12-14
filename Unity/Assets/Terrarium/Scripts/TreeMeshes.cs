@@ -26,6 +26,27 @@ namespace Terrarium
             return Make("Broadleaf tree", v, n, uv, t);
         }
 
+        /// <summary>A lumpy, flattened block of rock (1 across, base at the origin), uv.x = 0.</summary>
+        public static Mesh Boulder()
+        {
+            var v = new List<Vector3>(); var n = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+            var ico = Icosphere(1);
+            var rng = new Rng(4127);
+            var bump = new float[ico.verts.Count];
+            for (int i = 0; i < bump.Length; i++) bump[i] = .8f + .35f * rng.Next();
+            for (int i = 0; i < ico.verts.Count; i++)
+            {
+                var p = ico.verts[i];
+                // facets: snap the surface a little toward a few planes so it reads as broken rock
+                var q = new Vector3(p.x * .5f, Mathf.Max(-.1f, p.y) * .36f + .1f, p.z * .5f) * bump[i];
+                v.Add(q); n.Add(p); uv.Add(new Vector2(0, q.y));
+            }
+            t.AddRange(ico.tris);
+            var m = Make("Boulder", v, n, uv, t);
+            m.RecalculateNormals();
+            return m;
+        }
+
         /// <summary>Three stacked cones of branches.</summary>
         public static Mesh Conifer()
         {

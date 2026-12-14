@@ -4,6 +4,14 @@
 
 // Global state set by TerrariumSim each frame (Shader.SetGlobal*).
 Texture2D<float4> _TL1, _TL2, _TW, _TS, _TD, _TP, _TG1, _TG2, _TG3, _TV, _TQ;
+Texture2D<float4> _TC;      // glacier ice (m), debris in the ice, boulder cover, permafrost
+Texture2D<float4> _TX;      // fire burning, burn scar or disturbance, standing dead trees, dryness
+Texture2D<float4> _TO;      // soil organic matter, nutrients, pH, stand age
+Texture2D<float4> _TMicro;  // sunshine factor, local relief, exposure, cold-air pool depth
+Texture2D<float4> _TAir;    // vapour (mm), cloud water (mm), rain (mm/h), lift (m/s) on a 256 grid
+float _TTempSea, _TRelief;
+float4 _TWind;              // direction x, z, speed (m/s), weather time (s)
+float4 _TCloudOff;          // how far the wind has carried the clouds (cells)
 SamplerState sampler_linear_clamp;
 int _TN;
 float _TSea, _TTide, _TWave, _TT, _TRT, _TLight, _TCloud, _TFlash, _TVEX;
@@ -38,11 +46,17 @@ float tgnoise(float2 p)
     float g01 = dot(float2(cos(a2), sin(a2)), f - float2(0, 1)), g11 = dot(float2(cos(a3), sin(a3)), f - 1);
     return lerp(lerp(g00, g10, u.x), lerp(g01, g11, u.x), u.y) * 0.9 + 0.5;
 }
-float tcloud(float2 xz)
+// Shadows of the clouds overhead: look up the cloud field toward the sun at cloud height.
+float tcloud(float3 p)
 {
-    float2 w = float2(_TRT * 0.018, _TRT * 0.011);
-    float n = tgnoise(xz * 0.006 + w) * 0.55 + tgnoise(xz * 0.014 - w * 1.6 + 3.1) * 0.3 + tgnoise(xz * 0.04 + w * 2 + 7.7) * 0.15;
-    return 1 - _TCloud * 0.6 * smoothstep(0.45, 0.7, n);
+    float cy = (_TSea + 1700) * _TVEX;
+    float2 q = p.xz + _TSun.xz / max(_TSun.y, 0.25) * max(0, cy - p.y);
+    float2 uv = (q + _TN * 0.5) / _TN;
+    float c = _TAir.SampleLevel(sampler_linear_clamp, uv, 0).y;
+    float2 nq = q - _TCloudOff.xy;   // in cells, riding on the wind
+    float n = tgnoise(nq * 0.004) * 0.6 + tgnoise(nq * 0.011 + 3.1) * 0.4;
+    float dens = saturate(c * 0.9 - (1 - n) * 0.5);
+    return 1 - 0.62 * saturate(1 - exp(-dens * 3));
 }
 // Soft shadow by marching toward the sun over the height texture.
 float tshade(float3 p)
@@ -58,7 +72,7 @@ float tshade(float3 p)
         if (s < 0.02) break;
         t += 0.6 + t * 0.13;
     }
-    return s * tcloud(p.xz) * _TLight;
+    return s * tcloud(p) * _TLight;
 }
 float3 tmarks(float3 col, float2 xz)
 {

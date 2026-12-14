@@ -1,5 +1,6 @@
 // Trees placed on the GPU by TerrariumTrees.compute and drawn with one indirect call per kind.
-// Broadleaf trees turn and drop their leaves with the seasons; conifers hold snow.
+// Broadleaf trees turn and drop their leaves with the seasons; conifers hold snow. Dead trees (negative
+// size) stand grey and bare; kind 2 draws boulders.
 Shader "Terrarium/Tree"
 {
     SubShader
@@ -12,7 +13,7 @@ Shader "Terrarium/Tree"
             #include "UnityIndirect.cginc"
             #include "TerrariumCommon.hlsl"
 
-            float _Kind;       // 0 broadleaf, 1 conifer
+            float _Kind;       // 0 broadleaf, 1 conifer, 2 boulder
             struct Tree { float4 pos; float4 info; };   // x, y, z, size | rotation, shade, snow, hash
             StructuredBuffer<Tree> _Trees;
 
@@ -30,11 +31,17 @@ Shader "Terrarium/Tree"
                 InitIndirectDrawArgs(0);
                 Tree tr = _Trees[GetIndirectInstanceID(svInstanceID)];
                 v2f o;
-                float size = tr.pos.w, h2 = tr.info.w, h4 = frac(h2 * 7.31 + tr.info.x);
-                float leaf = _Kind < 0.5 ? _TLeaf.a : 1;
+                float size = abs(tr.pos.w), h2 = tr.info.w, h4 = frac(h2 * 7.31 + tr.info.x);
+                bool dead = tr.pos.w < 0;
+                float leaf = dead ? 0 : _Kind < 0.5 ? _TLeaf.a : 1;
                 float crown = v.uv.x;
                 float3 lp = v.pos;
-                if (_Kind < 0.5 && crown > 0.5)
+                if (dead && crown > 0.5)
+                {
+                    // a snag: needles and leaves gone, a few broken branches on a grey trunk
+                    lp.xz *= 0.28; lp.y = lerp(0.35, lp.y, 0.85);
+                }
+                else if (_Kind < 0.5 && crown > 0.5)
                 {
                     // bare winter crowns shrink to a thin web of twigs
                     float k = lerp(0.55, 1, leaf);
@@ -43,17 +50,20 @@ Shader "Terrarium/Tree"
                 }
                 // real sizes: broadleaf crowns about 10 m across and 20 m tall, conifers 7 m across and 26 m tall
                 float W = (_Kind < 0.5 ? 10.0 / 0.84 : 7.0 / 0.72) * size * _TVEX / 1.15, Hh = (_Kind < 0.5 ? 20.0 : 26.0) * size * _TVEX;
+                if (_Kind > 1.5) { W = size * 3.0 * _TVEX / 1.15; Hh = size * 3.0 * _TVEX; }   // boulders 1.5 to 5 m across
                 float ang = tr.info.x, ca = cos(ang), sa = sin(ang);
                 lp.xz = float2(ca * lp.x - sa * lp.z, sa * lp.x + ca * lp.z);
                 float3 base = tr.pos.xyz;
-                float sway = sin(_TT * 1.6 + base.x * 0.21 + base.z * 0.17) * 0.05 * lp.y * Hh * crown;
+                float sway = sin(_TT * 1.6 + base.x * 0.21 + base.z * 0.17) * 0.05 * lp.y * Hh * crown * (_TWind.z / 8 + 0.3);
                 float3 wp = base + float3(lp.x * W + sway, lp.y * Hh, lp.z * W + sway * 0.6);
                 o.pos = mul(UNITY_MATRIX_VP, float4(wp, 1));
                 float3 n = v.nor; n.xz = float2(ca * n.x - sa * n.z, sa * n.x + ca * n.z);
                 o.nor = normalize(n * float3(1 / W, 1 / Hh, 1 / W));
 
                 float3 c;
-                if (crown < 0.5) c = float3(0.30, 0.24, 0.18) * (0.8 + 0.3 * h2);
+                if (_Kind > 1.5) c = lerp(float3(0.50, 0.48, 0.45), float3(0.62, 0.57, 0.50), h2) * (0.8 + 0.3 * h4);
+                else if (dead) c = float3(0.50, 0.47, 0.43) * (0.75 + 0.3 * h2);
+                else if (crown < 0.5) c = float3(0.30, 0.24, 0.18) * (0.8 + 0.3 * h2);
                 else if (_Kind < 0.5)
                 {
                     float3 aut = h2 < 0.4 ? float3(0.80, 0.42, 0.12) : h2 < 0.7 ? float3(0.86, 0.66, 0.18) : float3(0.62, 0.20, 0.10);
@@ -62,7 +72,7 @@ Shader "Terrarium/Tree"
                 }
                 else c = float3(0.16, 0.27, 0.19) * (0.85 + 0.3 * h4);
                 o.col = float4(c, crown);
-                o.lit = float3(tr.info.y * tcloud(base.xz) * _TLight, lerp(0.55, 1, saturate(lp.y)), tr.info.z * crown);
+                o.lit = float3(tr.info.y * tcloud(base) * _TLight, lerp(0.55, 1, saturate(lp.y)), tr.info.z * (_Kind > 1.5 ? 1 : crown));
                 return o;
             }
 

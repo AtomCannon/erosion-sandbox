@@ -4,7 +4,8 @@
 //
 // G1 = (structural offset in metres, granite mask, coal-basin mask, ironstone mask)
 // G2 = (copper vein, tin vein, gold vein, flint nodules), each 0..1 richness
-// G3 = (facies: 0 river and delta deposits .. 1 shallow sea, thickness scale, 0, 0)
+// G3 = (facies: 0 river and delta deposits .. 1 shallow sea, thickness scale, fracture density 0..1,
+//       uplift pattern 0..1: a broad dome plus the raised block of a fault)
 //
 // Sedimentary rock is a stack of formations of uneven thickness (a few metres to over a hundred),
 // in a sequence that never repeats. The stack is tilted and folded, so different formations reach
@@ -32,6 +33,11 @@
 #define DEP_TIN 5
 #define DEP_GOLD 6
 
+// Total tectonic uplift so far (metres, times the uplift pattern G3.w). The rocks rise with the
+// land, so the strata coordinate subtracts it: uplift carries the same beds up instead of
+// sliding new ones under the surface.
+float gUpTot;
+
 static const float FormationThick = 38.0;                       // mean metres per formation
 static const float RockHardness[4] = { 0.45, 1.6, 2.6, 1.0 };  // erodibility multiplier per rock type
 static const float WeatherRate[4] = { 0.35, 0.8, 1.6, 1.0 };   // how fast each rock breaks down into soil
@@ -51,7 +57,7 @@ int formationType(float i, float fac)
 int rockBand(float y, float4 g1, float4 g3, out float f, out float id, out float thick)
 {
     float T = FormationThick * clamp(g3.y, 0.4, 2.0);
-    float u = (y + g1.x) / T;
+    float u = (y - gUpTot * g3.w + g1.x) / T;
     // uneven thicknesses: a monotonic warp of the stratigraphic coordinate
     float uw = u + 0.11 * sin(u * 2.3 + 1.7) + 0.07 * sin(u * 5.1 + 0.4);
     id = floor(uw); f = frac(uw);
