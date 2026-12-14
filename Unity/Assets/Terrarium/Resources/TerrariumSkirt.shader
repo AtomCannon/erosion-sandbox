@@ -19,7 +19,7 @@ Shader "Terrarium/Skirt"
 
             // pos.xz = cell, uv.x = bottom flag, uv2 = outward normal (x, z)
             struct appdata { float3 pos : POSITION; float2 uv : TEXCOORD0; float2 nr : TEXCOORD1; };
-            struct v2f { float4 pos : SV_POSITION; float3 wpos : TEXCOORD0; float4 cut : TEXCOORD1; float2 top : TEXCOORD2; float2 nr : TEXCOORD3; };
+            struct v2f { float4 pos : SV_POSITION; float3 wpos : TEXCOORD0; float4 cut : TEXCOORD1; float2 top : TEXCOORD2; float2 nr : TEXCOORD3; float4 g1 : TEXCOORD4; float4 g2 : TEXCOORD5; };
 
             v2f vert(appdata v)
             {
@@ -30,6 +30,7 @@ Shader "Terrarium/Skirt"
                 float d = tload(_TW, p).x;
                 o.cut = float4(a.x, a.x + a.y, a.x + a.y + a.z, a.x + a.y + a.z + a.w) * _TVEX;
                 o.top = float2(h * _TVEX, d * _TVEX);
+                o.g1 = tload(_TG1, p); o.g2 = tload(_TG2, p);
                 float y;
                 if (_Mode < 0.5) y = v.uv.x > 0.5 ? -6 : h * _TVEX;
                 else y = (v.uv.x > 0.5 ? h : h + (d > 0.004 ? d : 0)) * _TVEX;
@@ -54,7 +55,12 @@ Shader "Terrarium/Skirt"
                 float nz = tnoise(float2(u * 0.4, y * 2)) * 0.5 + tnoise(float2(u * 2, y * 7)) * 0.5;
                 float3 c;
                 if (y < 0) c = float3(0.21, 0.15, 0.11) * (0.85 + 0.2 * nz);
-                else if (y < i.cut.x) c = float3(0.42, 0.39, 0.37) * (0.8 + 0.3 * nz) * (0.9 + 0.1 * sin(y * 4 + nz * 3));
+                else if (y < i.cut.x)
+                {
+                    float yE = y / _TVEX, bf; int band = rockBand(yE, i.g1, bf); float gl;
+                    c = oreTint(rockColour(band, bf, float2(u, yE * 3), yE), depositAt(yE, i.g1, i.g2), float2(u, yE * 3), gl) * 0.9;
+                    if (_TGeoView > 0.5) c = geoMapColour(band, depositAt(yE, i.g1, i.g2)) * 0.85;
+                }
                 else if (y < i.cut.y) c = float3(0.62, 0.38, 0.27) * (0.85 + 0.25 * nz);
                 else if (y < i.cut.z) c = lerp(float3(0.42, 0.40, 0.36), float3(0.62, 0.58, 0.52), step(0.55, tnoise(float2(u, y) * 4)));
                 else if (y < i.cut.w) c = float3(0.88, 0.76, 0.56) * (0.88 + 0.18 * nz);

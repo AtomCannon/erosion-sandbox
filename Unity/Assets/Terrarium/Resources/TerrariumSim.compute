@@ -2,6 +2,8 @@
 // layered erosion and deposition, thermal slumping, snow and ice.
 // Layers: L1 = rock, clay, gravel, sand. L2 = silt, vegetation, wetness, snow.
 // W = depth, vx, vz, foam. S = fine, sand, gravel suspended, ice. F = outflow flux (W, E, N, S).
+// P = heavy minerals: gold and tin carried by the water, gold and tin lying in the bed (placers).
+// G1, G2 = static bedrock geology and ore bodies (see TerrariumGeo.hlsl).
 #pragma kernel Flux
 #pragma kernel Water
 #pragma kernel Erode
@@ -10,6 +12,8 @@
 #pragma kernel Derive
 #pragma kernel Eco
 #pragma kernel Heights
+
+#include "TerrariumGeo.hlsl"
 
 int N;
 float uT, uSea, uTide, uWave, uDt, uTemp, uPrecip, uEvap, uKc, uEro, uGrow, uK, uLapse, uRelief, uOro;
@@ -22,7 +26,8 @@ int uEcoStep;
 
 Texture2D<float4> L1, L2, W, S, F;
 Texture2D<float2> Hs;          // terrain height, water surface (refreshed after every step)
-RWTexture2D<float4> RWF, oL1, oL2, oW, oS, oD, oE;
+Texture2D<float4> P, G1, G2;
+RWTexture2D<float4> RWF, oL1, oL2, oW, oS, oD, oE, oE2, oP;
 RWTexture2D<float2> oHs;
 
 bool inside(int2 p) { return p.x >= 0 && p.y >= 0 && p.x < N && p.y < N; }
@@ -81,6 +86,11 @@ float3 sedIn(int2 q, float f)
     if (!inside(q) || f <= 0) return float3(0, 0, 0);
     return S[q].xyz * min(1, uDt * f / max(W[q].x, 1e-5));
 }
+float2 plIn(int2 q, float f)
+{
+    if (!inside(q) || f <= 0) return float2(0, 0);
+    return P[q].xy * min(1, uDt * f / max(W[q].x, 1e-5));
+}
 float foamAt(float2 x)
 {
     x = clamp(x, float2(0, 0), float2(N - 1, N - 1));
@@ -107,6 +117,9 @@ void Water(uint3 id : SV_DispatchThreadID)
     float4 S0 = S[p]; float ice = S0.w;
     float3 sed = S0.xyz * (1 - min(1, uDt * fout / max(d, 1e-5)));
     sed += sedIn(pw, Fw.y) + sedIn(pe, Fe.x) + sedIn(pn, Fn.w) + sedIn(ps, Fs.z);
+    float4 P0 = P[p];
+    float2 heavy = P0.xy * (1 - min(1, uDt * fout / max(d, 1e-5)));
+    heavy += plIn(pw, Fw.y) + plIn(pe, Fe.x) + plIn(pn, Fn.w) + plIn(ps, Fs.z);
     float foam = foamAt(float2(p) - v * uDt) * (1 - uDt * (0.35 + 0.5 * smoothstep(1, 0.2, sp)));
     for (int i = 0; i < 8; i++)
     {
@@ -118,7 +131,7 @@ void Water(uint3 id : SV_DispatchThreadID)
         else
         {
             float rm = min(dn, -s.w * uDt * k / (1.8 * s.z * s.z) + uDt * k * 0.5);
-            if (dn > 0) sed *= 1 - rm / dn;
+            if (dn > 0) { sed *= 1 - rm / dn; heavy *= 1 - rm / dn; }
             dn -= rm;
         }
     }
@@ -134,7 +147,7 @@ void Water(uint3 id : SV_DispatchThreadID)
         dn = max(0, dn - inf * uDt * smoothstep(0.6, 0.05, dn));
     }
     float b = oceanBand(p);
-    if (b > 0) { float td = max(0, oceanLevel(p) - tp); dn = lerp(dn, td, b); sed *= 1 - b * 0.25; }
+    if (b > 0) { float td = max(0, oceanLevel(p) - tp); dn = lerp(dn, td, b); sed *= 1 - b * 0.25; heavy *= 1 - b * 0.25; }
     float rise = (dn - d) / uDt;
     foam += uDt * (0.2 * max(0, sp - 2.6) + 1.2 * max(0, rise - 0.5) * step(dn, 1.5) * step(0.05, dn));
     if (dn < 0.004) foam *= 0.85;
@@ -143,9 +156,10 @@ void Water(uint3 id : SV_DispatchThreadID)
     else ice -= uDt * 0.05;
     ice = saturate(ice * (1 - b * 0.3));
     // NaN or infinity guard that survives fast math
-    if ((asuint(dn) & 0x7fffffff) >= 0x7f800000) { dn = 0; v = float2(0, 0); sed = float3(0, 0, 0); }
+    if ((asuint(dn) & 0x7fffffff) >= 0x7f800000) { dn = 0; v = float2(0, 0); sed = float3(0, 0, 0); heavy = float2(0, 0); }
     oW[p] = float4(dn, v, foam);
     oS[p] = float4(max(sed, float3(0, 0, 0)), ice);
+    oP[p] = float4(max(heavy, float2(0, 0)), P0.zw);
 }
 
 // ---------------------------------------------------------------- erosion and deposition
@@ -172,6 +186,9 @@ void Erode(uint3 id : SV_DispatchThreadID)
     float df = smoothstep(0, 0.07, d) * min(d, 1.2);
     int ti = 0;
     for (int i = 4; i >= 1; i--) { if (m[i] > 0.001) { ti = i; break; } }
+    float4 g1 = G1[p], g2 = G2[p];
+    float bf; int band = rockBand(a.x, g1, bf);
+    float ke = ti == 0 ? KE[0] * RockHardness[band] : KE[ti];
     float er = 0, dep = 0;
     if (d > 0.003)
     {
@@ -179,9 +196,28 @@ void Erode(uint3 id : SV_DispatchThreadID)
         float def = cap(sp, VC[ti], df, sl) - sc[c];
         if (def > 0)
         {
-            er = min(m[ti], def * min(1, KE[ti] * uEro * uDt * (1 - 0.85 * veg) * (1 - 0.9 * Sv.w) * (b.w > 0.01 ? 0.2 : 1)));
+            er = min(m[ti], def * min(1, ke * uEro * uDt * (1 - 0.85 * veg) * (1 - 0.9 * Sv.w) * (b.w > 0.01 ? 0.2 : 1)));
             m[ti] -= er; sc[c] += er;
         }
+    }
+    // Heavy minerals: freed when the water cuts into a gold or tin vein, re-stirred from the bed
+    // when loose sediment is scoured, and dropped quickly wherever the current slackens
+    // (inside bends, behind bars) - which is where placers form in real rivers.
+    float4 Pv = P[p]; float2 susp = Pv.xy, bed = Pv.zw;
+    if (er > 0)
+    {
+        if (ti == 0)
+        {
+            float2 ore = depositAt(a.x, g1, g2);
+            if (ore.x == DEP_GOLD) susp.x += er * ore.y;
+            else if (ore.x == DEP_TIN) susp.y += er * ore.y;
+        }
+        else { float fr = saturate(er / max(m[ti] + er, 0.05)); susp += bed * fr; bed -= bed * fr; }
+    }
+    {
+        float keep = smoothstep(0.9, 2.4, sp) * step(0.003, d);
+        float2 q = susp * (d < 0.003 ? 1 : min(1, 6 * uDt / max(d, 0.15)) * (1 - keep));
+        susp -= q; bed += q;
     }
     for (int c2 = 0; c2 < 3; c2++)
     {
@@ -215,6 +251,7 @@ void Erode(uint3 id : SV_DispatchThreadID)
     oL2[p] = float4(m[4], veg, wet, sn);
     oS[p] = float4(sc[0], sc[1], sc[2], Sv.w);
     oW[p] = float4(dw, w.yzw);
+    oP[p] = float4(susp, bed);
 }
 
 // ---------------------------------------------------------------- thermal slumping
@@ -337,6 +374,16 @@ void Eco(uint3 id : SV_DispatchThreadID)
     int ti = 0; if (b.x > 0.01) ti = 4; else if (a.w > 0.01) ti = 3; else if (a.z > 0.01) ti = 2; else if (a.y > 0.01) ti = 1;
     float d = ds / cnt;
     oE[g] = float4(hs / cnt, d, d > 0.05 ? ts / cnt : vs / cnt, ti + min(0.99, cover));
+    // what a person standing here could see: bedrock type, an exposed ore body, gold glinting in the gravel
+    float4 g1 = G1[c], g2 = G2[c];
+    float bf; int band = rockBand(a.x, g1, bf);
+    float coverC = a.y + a.z + a.w + b.x;
+    float2 ore = depositAt(a.x, g1, g2);
+    float seen = smoothstep(0.5, 0.05, coverC);
+    float placer = 0;
+    for (int j2 = 0; j2 < uEcoStep; j2 += stride)
+        for (int i2 = 0; i2 < uEcoStep; i2 += stride) placer = max(placer, P[g * uEcoStep + int2(i2, j2)].z);
+    oE2[g] = float4(band, seen > 0.3 ? ore.x : 0, ore.y * seen, placer);
 }
 
 // ---------------------------------------------------------------- cached heights for the next step

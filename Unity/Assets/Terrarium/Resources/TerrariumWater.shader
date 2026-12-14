@@ -89,7 +89,9 @@ Shader "Terrarium/Water"
                 float spc = pow(max(dot(n, normalize(L + V)), 0), 180) * sh * 2.2;
                 col += float3(1, 0.95, 0.85) * spc;
                 float fn = tnoise(xz * 1.7 + float2(_TT * 0.25, _TT * 0.12)) * 0.65 + tnoise(xz * 5 - float2(_TT * 0.4, 0)) * 0.35;
-                float fm = smoothstep(0.3, 0.8, i.wv.z * (0.5 + fn));
+                // whitewater: broken up, and only a faint lace on thin sheets of fast water
+                float fine = tnoise(xz * 9 - i.vel * _TT * 0.6);
+                float fm = smoothstep(0.35, 0.9, i.wv.z * (0.4 + fn) * (0.7 + 0.6 * fine)) * lerp(0.3, 0.9, smoothstep(0.04, 0.45, vD));
                 fm = max(fm, smoothstep(0.2, 0, vD) * smoothstep(0.45, 0.75, fn) * 0.6 * min(1, _TWave * 4) * smoothstep(1.2, 0.3, abs(i.wpos.y / _TVEX - _TSea - _TTide)));
                 col = lerp(col, float3(0.97, 0.98, 0.96) * (0.72 + 0.28 * sh), fm);
                 al = max(al, fm * 0.95);

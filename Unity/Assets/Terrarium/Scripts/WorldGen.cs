@@ -14,6 +14,8 @@ namespace Terrarium
     {
         public int N;
         public float[] L1, L2, W;          // RGBA per cell
+        public float[] G1, G2;             // bedrock geology and ore bodies (see TerrariumGeo.hlsl)
+        public int goldCells, copperCells, tinCells;
         public List<Spring> springs = new List<Spring>();
         public EdgeMode[] edges = new EdgeMode[4]; // north, east, south, west
         public float tide, wave;
@@ -100,6 +102,7 @@ namespace Terrarium
             };
 
             FloodOcean(st, H);
+            Geology(st, H, seed);
 
             float rs = N / 384f, rr = Mathf.Sqrt(rs);
             switch (sc)
@@ -115,6 +118,75 @@ namespace Terrarium
         }
 
         static float Sq(float x) => x * x;
+
+        /// <summary>
+        /// Lays out the bedrock: tilted and folded sedimentary bands, granite intrusions under the
+        /// high ground, and ore bodies where they form in reality. Nothing here is visible until
+        /// erosion strips the loose cover off the rock.
+        /// </summary>
+        static void Geology(WorldState st, float[] H, int seed)
+        {
+            int N = st.N;
+            st.G1 = new float[N * N * 4]; st.G2 = new float[N * N * 4];
+            var r = new Rng(seed * 31 + 7);
+            var nf = new Noise(seed + 701); var nb = new Noise(seed + 702); var ni = new Noise(seed + 703);
+            var nCu = new Noise(seed + 704); var nSn = new Noise(seed + 705); var nAu = new Noise(seed + 706);
+            var nAuP = new Noise(seed + 707); var nFl = new Noise(seed + 708); var nw = new Noise(seed + 709);
+
+            // Granite plutons: 2-3 bodies, centred on high ground (hard granite is why it stands high).
+            int plutons = 2 + (r.Next() > .5f ? 1 : 0);
+            var pc = new Vector3[plutons];
+            for (int k = 0; k < plutons; k++)
+            {
+                Vector2 best = default; float bestH = -1;
+                for (int t = 0; t < 24; t++)
+                {
+                    var c = new Vector2(.12f + .76f * r.Next(), .12f + .76f * r.Next());
+                    float h = H[(int)(c.y * (N - 1)) * N + (int)(c.x * (N - 1))] + r.Next() * 4;
+                    if (h > bestH) { bestH = h; best = c; }
+                }
+                pc[k] = new Vector3(best.x, best.y, .07f + .07f * r.Next());
+            }
+            float dipX = (r.Next() - .5f) * .03f, dipZ = (r.Next() - .5f) * .03f;   // metres of tilt per cell
+            float veinF = N / 90f;   // about one vein every 90 cells
+            int au = 0, cu = 0, sn = 0;
+            object lk = new object();
+
+            Parallel.For(0, N, j =>
+            {
+                int lau = 0, lcu = 0, lsn = 0;
+                for (int i = 0; i < N; i++)
+                {
+                    int c = (j * N + i) * 4; float u = (float)i / N, v = (float)j / N;
+                    // granite: 1 inside a pluton, falling to 0 across a ragged margin
+                    float gran = 0;
+                    for (int k = 0; k < plutons; k++)
+                    {
+                        float dd = Mathf.Sqrt(Sq(u - pc[k].x) + Sq(v - pc[k].y)) / (pc[k].z * (1 + .3f * ni.Fbm(u * 4 + k * 7, v * 4, 4)));
+                        gran = Math.Max(gran, Sm(1.15f, .85f, dd));
+                    }
+                    float off = dipX * i + dipZ * j + 7 * nf.Fbm(u * 1.6f, v * 1.6f, 4);
+                    float coal = Sm(.08f, .35f, nb.Fbm(u * 1.3f + 3, v * 1.3f, 3));
+                    float iron = Sm(.12f, .4f, nb.Fbm(u * 1.5f - 7, v * 1.5f + 2, 3));
+                    st.G1[c] = off; st.G1[c + 1] = gran; st.G1[c + 2] = coal; st.G1[c + 3] = iron;
+
+                    // veins: thin ridges of noise, gently warped so they wander like real fissures
+                    float wu = u + .015f * nw.N(u * 6, v * 6), wv = v + .015f * nw.N(u * 6 + 9, v * 6);
+                    float Vein(Noise n, float f) => Sm(.962f, .99f, 1 - Math.Abs(n.N(wu * f, wv * f)));
+                    float aureole = Sm(.02f, .25f, gran) * Sm(.75f, .45f, gran);
+                    float margin = Sm(.5f, .75f, gran) * Sm(1.001f, .93f, gran);
+                    float near = Sm(.0f, .3f, gran) * Sm(1.001f, .8f, gran); // hydrothermal zone around the pluton, not its core
+                    float cuV = Vein(nCu, veinF) * aureole * (.5f + .5f * Sm(-.2f, .3f, nCu.Fbm(u * 3, v * 3, 2)));
+                    float snV = Vein(nSn, veinF * 1.2f) * margin;
+                    float auV = Sm(.978f, .995f, 1 - Math.Abs(nAu.N(wu * veinF * 1.4f, wv * veinF * 1.4f))) * near * Sm(.26f, .42f, nAuP.Fbm(u * 2.5f, v * 2.5f, 3));
+                    float fl = Sm(.55f, .7f, nFl.N(u * N / 7f, v * N / 7f));
+                    st.G2[c] = cuV; st.G2[c + 1] = snV; st.G2[c + 2] = auV; st.G2[c + 3] = fl;
+                    if (auV > .05f) lau++; if (cuV > .05f) lcu++; if (snV > .05f) lsn++;
+                }
+                lock (lk) { au += lau; cu += lcu; sn += lsn; }
+            });
+            st.goldCells = au; st.copperCells = cu; st.tinCells = sn;
+        }
 
         // Fill every connected cell below sea level that touches a sea edge.
         static void FloodOcean(WorldState st, float[] H)

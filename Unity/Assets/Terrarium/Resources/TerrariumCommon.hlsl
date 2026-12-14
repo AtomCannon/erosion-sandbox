@@ -1,13 +1,16 @@
 #ifndef TERRARIUM_COMMON
 #define TERRARIUM_COMMON
+#include "TerrariumGeo.hlsl"
 
 // Global state set by TerrariumSim each frame (Shader.SetGlobal*).
-Texture2D<float4> _TL1, _TL2, _TW, _TS, _TD;
+Texture2D<float4> _TL1, _TL2, _TW, _TS, _TD, _TP, _TG1, _TG2;
 SamplerState sampler_linear_clamp;
 int _TN;
 float _TSea, _TTide, _TWave, _TT, _TRT, _TLight, _TCloud, _TFlash, _TVEX;
 float3 _TSun, _TGrass, _TView;   // _TView points from the scene toward the camera
 float4 _TBrush;   // world x, z, radius, visible
+float _TMaxY;     // world height above every peak (shadow march stops there)
+float _TGeoView;  // 1 = prospector's map: bedrock and ore bodies in flat colours
 
 // Per-draw (MaterialPropertyBlock): chunk origin in cells and vertex step.
 float4 _Chunk;    // origin x, origin z, step, unused
@@ -45,9 +48,9 @@ float tshade(float3 p)
     {
         float3 q = p + _TSun * t;
         float2 uv = (q.xz + n * 0.5 + 0.5) / n;
-        if (uv.x < 0 || uv.y < 0 || uv.x > 1 || uv.y > 1 || q.y > 140) break;
+        if (uv.x < 0 || uv.y < 0 || uv.x > 1 || uv.y > 1 || q.y > _TMaxY) break;
         float h = _TD.SampleLevel(sampler_linear_clamp, uv, 0).x * _TVEX;
-        s = min(s, saturate((q.y - h) / (0.09 * t) + 0.2));
+        s = min(s, saturate((q.y - h) / (0.2 * t) + 0.25));   // wide penumbra: sun is a disc and the air scatters
         if (s < 0.02) break;
         t += 0.6 + t * 0.13;
     }
@@ -70,6 +73,56 @@ float3 toOut(float3 c)
 #ifndef UNITY_COLORSPACE_GAMMA
     c = pow(max(c, 0), 2.2);
 #endif
+    return c;
+}
+// Colour of bedrock of a given type; y is elevation (m), f the position inside the band cycle.
+float3 rockColour(int band, float f, float2 xz, float y)
+{
+    float n1 = tnoise(xz * 0.9), n2 = tnoise(xz * 4.1), n3 = tnoise(xz * 11.0);
+    float3 c;
+    if (band == ROCK_GRANITE)
+        c = lerp(float3(0.68, 0.60, 0.57), float3(0.42, 0.40, 0.41), step(0.62, n2)) * (0.86 + 0.18 * n3) + float3(0.05, 0.04, 0.04) * step(0.8, n3);
+    else if (band == ROCK_SANDSTONE)
+        c = float3(0.74, 0.56, 0.40) * (0.86 + 0.16 * n1) * (0.93 + 0.07 * sin(y * 7.0 + n1 * 2.0));
+    else if (band == ROCK_SHALE)
+        c = float3(0.40, 0.39, 0.40) * (0.85 + 0.12 * n1) * (0.9 + 0.1 * sin(y * 16.0 + n2));
+    else
+        c = float3(0.70, 0.68, 0.62) * (0.88 + 0.12 * n1) * (0.95 + 0.05 * sin(y * 4.0));
+    // a thin darker parting at each band boundary
+    float edge = min(abs(f - 3.5), min(abs(f - 6.0), min(f, BandPeriod - f)));
+    if (band != ROCK_GRANITE) c *= lerp(0.78, 1.0, smoothstep(0.0, 0.18, edge));
+    return c;
+}
+
+// Tint rock where an ore body reaches the surface. Returns colour; glint is extra sparkle.
+float3 oreTint(float3 c, float2 ore, float2 xz, out float glint)
+{
+    glint = 0;
+    float r = saturate(ore.y * 1.5);
+    float n = tnoise(xz * 2.3), m = tnoise(xz * 9.0);
+    if (ore.x == DEP_IRON) c = lerp(c, float3(0.60, 0.30, 0.15) * (0.85 + 0.3 * m), r * 0.85);
+    else if (ore.x == DEP_COPPER) c = lerp(c, float3(0.30, 0.60, 0.50) * (0.8 + 0.4 * m), r * smoothstep(0.35, 0.6, n) * 0.9);
+    else if (ore.x == DEP_COAL) c = lerp(c, float3(0.09, 0.09, 0.10), r * 0.92);
+    else if (ore.x == DEP_TIN) { c = lerp(c, float3(0.24, 0.23, 0.25), r * 0.6); glint = r * step(0.985, thash(floor(xz * 7.0))) * 0.5; }
+    else if (ore.x == DEP_FLINT) c = lerp(c, float3(0.20, 0.20, 0.23), smoothstep(0.55, 0.75, m) * r);
+    else if (ore.x == DEP_GOLD)
+    {
+        c = lerp(c, float3(0.92, 0.90, 0.85) * (0.9 + 0.1 * m), r * 0.9);   // milky quartz
+        glint = r * step(0.93, thash(floor(xz * 6.0)));
+    }
+    return c;
+}
+// Flat map colours for the geology view.
+float3 geoMapColour(int band, float2 ore)
+{
+    float3 c = band == ROCK_GRANITE ? float3(0.86, 0.55, 0.60) : band == ROCK_SANDSTONE ? float3(0.93, 0.80, 0.52)
+             : band == ROCK_SHALE ? float3(0.55, 0.58, 0.66) : float3(0.78, 0.86, 0.80);
+    if (ore.x == DEP_GOLD) c = float3(1.00, 0.84, 0.10);
+    else if (ore.x == DEP_COPPER) c = float3(0.10, 0.72, 0.62);
+    else if (ore.x == DEP_TIN) c = float3(0.40, 0.25, 0.55);
+    else if (ore.x == DEP_COAL) c = float3(0.08, 0.08, 0.09);
+    else if (ore.x == DEP_IRON) c = float3(0.75, 0.30, 0.12);
+    else if (ore.x == DEP_FLINT) c = float3(0.25, 0.35, 0.65);
     return c;
 }
 #endif

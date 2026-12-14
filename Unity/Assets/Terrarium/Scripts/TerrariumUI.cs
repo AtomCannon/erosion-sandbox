@@ -12,6 +12,7 @@ namespace Terrarium
     {
         public OrbitCamera orbit;
         public bool hidden;
+        public bool geologyView;   // colours the land by bedrock and ore bodies, like a prospector's map
 
         enum Tool { Look, Sand, Clay, Gravel, Dig, Smooth, Water, Spring, Drain }
         static readonly string[] ToolNames = { "Look", "Sand", "Clay", "Gravel", "Dig", "Smooth", "Water", "Spring", "Drain" };
@@ -39,6 +40,7 @@ namespace Terrarium
             if (k != null)
             {
                 if (k.hKey.wasPressedThisFrame) hidden = !hidden;
+                if (k.gKey.wasPressedThisFrame) geologyView = !geologyView;
                 if (k.spaceKey.wasPressedThisFrame) sim.paused = !sim.paused;
                 if (k.leftBracketKey.wasPressedThisFrame) brushSize = Mathf.Max(2, brushSize * .85f);
                 if (k.rightBracketKey.wasPressedThisFrame) brushSize = Mathf.Min(sim.N * .1f, brushSize * 1.18f);
@@ -55,11 +57,11 @@ namespace Terrarium
 
             hasHit = false;
             var cam = orbit ? orbit.GetComponent<Camera>() : Camera.main;
-            if (tool != Tool.Look && cam && m != null && !overUi && sim.Raycast(cam.ScreenPointToRay(mp), out hit))
+            if (cam && m != null && !overUi && sim.Raycast(cam.ScreenPointToRay(mp), out hit))
             {
                 hasHit = true;
                 float amt = strength * 20f * Time.unscaledDeltaTime;
-                if (m.leftButton.isPressed)
+                if (tool != Tool.Look && m.leftButton.isPressed)
                 {
                     switch (tool)
                     {
@@ -79,7 +81,8 @@ namespace Terrarium
                 }
             }
             float half = sim.N * .5f;
-            Shader.SetGlobalVector("_TBrush", hasHit && tool <= Tool.Water ? new Vector4(hit.x - half, hit.z - half, brushSize, 1) : Vector4.zero);
+            Shader.SetGlobalFloat("_TGeoView", geologyView ? 1 : 0);
+            Shader.SetGlobalVector("_TBrush", hasHit && tool != Tool.Look && tool <= Tool.Water ? new Vector4(hit.x - half, hit.z - half, brushSize, 1) : Vector4.zero);
         }
 
         float UiScale => Mathf.Max(1f, Screen.height / 1080f);
@@ -149,8 +152,35 @@ namespace Terrarium
             Slider("Strength", ref strength, .05f, 1);
             GUILayout.Label("Right drag turns, middle drag or WASD pans, wheel zooms, P switches perspective.", small);
             GUILayout.FlexibleSpace();
+            geologyView = GUILayout.Toggle(geologyView, geologyView ? "Geology view on (G)" : "Geology view (G)", "Button");
             if (GUILayout.Button("Hide UI (H)")) hidden = true;
             GUILayout.EndArea();
+            Inspector(W);
+        }
+
+        static readonly string[] Materials = { "Bare rock", "Clay", "Gravel", "Sand", "Silt" };
+        static readonly string[] Rocks = { "granite", "sandstone", "shale", "limestone" };
+        static readonly string[] Ores = { "", "Flint nodules in the limestone", "A coal seam in the shale", "Rusty ironstone",
+                                          "Green copper staining", "Dark tin-bearing veins", "Quartz veins glinting with gold" };
+
+        // What is under the cursor, as an observer would see it.
+        void Inspector(float W)
+        {
+            if (!hasHit || !sim.EcoAt(hit.x, hit.z, out var e, out var e2)) return;
+            var lines = new System.Collections.Generic.List<string>();
+            int mat = Mathf.Clamp(Mathf.FloorToInt(e.w), 0, 4); float cover = e.w - mat;
+            string rock = Rocks[Mathf.Clamp(Mathf.RoundToInt(e2.x), 0, 3)];
+            lines.Add(mat == 0 ? $"Bare {rock}" : $"{Materials[mat]} over {rock} bedrock");
+            lines.Add($"Elevation {hit.y - sim.seaLevel:0} m above the sea" + (e.y > .05f ? $", water {e.y:0.0} m deep" : ""));
+            if (cover > .2f) lines.Add(sim.Climate.temp < 3 ? "Snow or ice cover" : "Ice");
+            int ore = Mathf.RoundToInt(e2.y);
+            if (ore > 0) lines.Add(Ores[Mathf.Clamp(ore, 0, 6)] + (e2.z > .5f ? " (rich)" : ""));
+            if (e2.w > .01f) lines.Add("Specks of gold in the river gravel");
+            if (e.y <= .05f && e.z > .3f) lines.Add("Grass and plants");
+            float h = 22 + lines.Count * 20;
+            var r = new Rect(12, Screen.height / UiScale - h - 12, 330, h);
+            GUI.Box(r, GUIContent.none, box);
+            for (int i = 0; i < lines.Count; i++) GUI.Label(new Rect(r.x + 12, r.y + 10 + i * 20, r.width - 24, 20), lines[i], i == 0 ? label : small);
         }
 
         void Slider(string name, ref float v, float lo, float hi)

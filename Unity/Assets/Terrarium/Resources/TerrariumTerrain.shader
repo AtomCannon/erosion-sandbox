@@ -64,14 +64,20 @@ Shader "Terrarium/Terrain"
                 float2 xz = i.wpos.xz;
                 float n1 = tnoise(xz * 0.31), n2 = tnoise(xz * 1.6), n3 = tnoise(xz * 7);
                 float nz = n1 * 0.5 + n2 * 0.3 + n3 * 0.2;
-                float3 rock = float3(0.53, 0.48, 0.44) * (0.82 + 0.25 * n2) * (0.92 + 0.08 * sin(i.wpos.y * 0.8 + n1 * 3));
+                // bedrock: type and ore bodies at this point's elevation, sampled smoothly so veins have clean edges
+                float2 guv = (xz + _TN * 0.5) / _TN;
+                float4 g1 = _TG1.SampleLevel(sampler_linear_clamp, guv, 0), g2 = _TG2.SampleLevel(sampler_linear_clamp, guv, 0);
+                float yE = i.wpos.y / _TVEX + (tnoise(xz * 0.21) - 0.5) * 0.7 + (n2 - 0.5) * 0.15;   // bedding contacts wander a little
+                float bf; int band = rockBand(yE, g1, bf);
+                float glint;
+                float3 rock = oreTint(rockColour(band, bf, xz, yE), depositAt(yE, g1, g2), xz, glint);
                 float3 clay = float3(0.66, 0.41, 0.30) * (0.9 + 0.2 * nz);
                 float3 grav = lerp(float3(0.46, 0.44, 0.40), float3(0.66, 0.62, 0.55), step(0.55, tnoise(xz * 5.3))) * (0.85 + 0.2 * n3);
                 float3 sand = float3(0.92, 0.80, 0.60) * (0.92 + 0.12 * nz);
                 float3 silt = float3(0.68, 0.58, 0.43) * (0.9 + 0.15 * nz);
                 float3 col = rock * i.mat.x + clay * i.mat.y + grav * i.mat.z + sand * i.mat.w + silt * i.misc.x;
                 float veg = i.info.x;
-                col = lerp(col, _TGrass * (0.75 + 0.45 * nz), smoothstep(0.04, 0.5, veg) * 0.8);
+                col = lerp(col, _TGrass * (0.75 + 0.45 * nz), smoothstep(0.04, 0.5, veg) * 0.93);
                 col *= 1 - smoothstep(0.3, 1, veg) * 0.25;
                 col *= lerp(1, 0.66, saturate(i.info.y));
                 float hh = i.misc.z;
@@ -79,10 +85,25 @@ Shader "Terrarium/Terrain"
                 float dw = i.info.z;
                 col = lerp(col, float3(0.93, 0.95, 0.98) * (0.92 + 0.08 * n2), smoothstep(0.001, 0.025, i.misc.w + n3 * 0.004) * smoothstep(0.2, 0.6, n.y));
                 col *= lerp(float3(1, 1, 1), float3(0.72, 0.9, 0.93), smoothstep(0, 2.5, dw));
+                if (_TGeoView > 0.5)
+                {
+                    // bedrock as a map; loose cover is drawn as a pale wash so you can see what lies under it
+                    float2 ore = depositAt(yE, g1, g2);
+                    float3 gm = geoMapColour(band, ore);
+                    float cover = saturate(1 - i.mat.x);
+                    col = lerp(gm, lerp(gm, float3(0.9, 0.9, 0.88), 0.55), cover * (ore.x > 0 ? 0.4 : 1));
+                    col = lerp(col, float3(0.40, 0.62, 0.80), smoothstep(0.05, 0.6, dw));
+                }
                 float sh = tshade(i.wpos + n * 0.05);
                 float dif = max(dot(n, _TSun), 0);
-                float3 lit = col * (float3(1, 0.92, 0.78) * 1.18 * dif * sh + float3(0.46, 0.58, 0.72) * 0.5 * i.misc.y * (0.6 + 0.4 * n.y) + float3(0.12, 0.09, 0.06) * (1 - n.y));
+                // gold washed into gravel bars: rare specks that catch the sun
+                float placer = _TP.SampleLevel(sampler_linear_clamp, guv, 0).z;
+                float loose = i.mat.z + i.mat.w;
+                float speck = step(1 - saturate(placer * 30) * 0.25, thash(floor(xz * 8.0) + 0.37)) * loose * step(dw, 0.3);
+                float sparkle = (glint * i.mat.x + speck) * (0.55 + 0.45 * sin(_TT * 2.7 + thash(floor(xz * 7.0)) * 40.0));
+                float3 lit = col * (float3(1, 0.92, 0.78) * 1.18 * dif * sh + float3(0.46, 0.58, 0.72) * 0.62 * i.misc.y * (0.6 + 0.4 * n.y) + float3(0.12, 0.09, 0.06) * (1 - n.y));
                 if (dw > 0.02) lit += float3(0.75, 1, 0.95) * caus(xz) * 0.45 * exp(-dw * 0.4) * smoothstep(0.02, 0.15, dw) * sh;
+                lit += float3(1.0, 0.82, 0.35) * sparkle * 1.6 * (0.3 + 0.7 * dif * sh);
                 lit *= 0.82 + 0.18 * _TLight;
                 lit += col * _TFlash;
                 lit = tmarks(lit, xz);
