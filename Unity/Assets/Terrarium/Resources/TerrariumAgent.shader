@@ -18,7 +18,7 @@ Shader "Terrarium/Agent"
             float _MinPixels;      // smallest drawn size, in pixels
             float _AgentCPP;       // cells per pixel at the camera's focus
             float _MaxBoost;       // the most a model may be scaled up
-            float _Kind;           // 0 person, 1 hut, 2 animal, 3 fire
+            float _Kind;           // 0 person, 1 hut, 2 animal, 3 fire, 4 building (accent = thatch)
 
             struct appdata { float3 pos : POSITION; float3 nor : NORMAL; float2 uv : TEXCOORD0; };
             struct v2f
@@ -49,9 +49,16 @@ Shader "Terrarium/Agent"
                 o.nor = n;
                 float3 c = ag.b.rgb * v.uv.x;
                 if (_Kind < 0.5 && v.uv.y > 0.5) c = float3(0.72, 0.52, 0.38) * (0.85 + 0.25 * frac(ag.a.w * 13.7));   // faces and hands
+                if (_Kind > 3.5 && v.uv.y > 0.5)
+                {
+                    // thatch, a little different on every roof, white under lying snow
+                    c = float3(0.58, 0.48, 0.30) * v.uv.x * (0.85 + 0.3 * frac(ag.a.x * 0.137 + ag.a.y * 0.071));
+                    float snow = _TL2.SampleLevel(sampler_linear_clamp, uv, 0).w;
+                    c = lerp(c, float3(0.9, 0.92, 0.95), smoothstep(0.002, 0.02, snow) * 0.85);
+                }
                 o.col = float4(c, v.uv.y);
                 float sh = tshade(base + float3(0, 0.5, 0));
-                o.lit = float2(sh, _Kind > 2.5 && v.uv.y > 0.5 ? 1 : 0);
+                o.lit = float2(sh, _Kind > 2.5 && _Kind < 3.5 && v.uv.y > 0.5 ? 1 : 0);
                 return o;
             }
 

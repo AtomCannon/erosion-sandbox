@@ -35,6 +35,8 @@ The atmosphere runs as a 3x time-lapse of the water clock, so a storm crosses th
 | T | sunshine factor, local relief, exposure, cold-air pool depth |
 | Air (256²) | water vapour, cloud water, rain rate, vertical motion |
 | G1, G2, G3 | static geology: structure, granite, coal, ironstone; ore veins; facies, formation thickness, fracture density, uplift pattern |
+| St | what people made, written from the CPU in small edits: kind (field, pasture, floor, yard), field id, path wear. The Life kernel keeps fields in crop, floors bare and worn paths thin; the terrain shader draws furrows, crops and paths from it. Field state lives in a 1024-entry buffer (cover, stage, furrow angle, growth). |
+| Plan | a readback for siting: slope, fertility, aspect, wet or wooded |
 
 ## 1. Atmosphere
 

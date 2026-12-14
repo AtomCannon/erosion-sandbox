@@ -6,20 +6,23 @@ using UnityEngine.Rendering;
 namespace Terrarium
 {
     /// <summary>
-    /// The living layer on top of the Earth engine: forager tribes and wild animals. Runs on the season
-    /// clock (one day is a 365th of the simulated year), reads the land from the simulation's summaries,
-    /// and draws every person, hut, campfire and animal on the live terrain.
+    /// The living layer on top of the Earth engine: forager bands, farming villages and wild animals.
+    /// Runs on the season clock (one day is a 365th of the simulated year), reads the land from the
+    /// simulation's summaries, writes fields, floors and paths into its structure map, and draws every
+    /// person, hut, house, campfire and animal on the live terrain.
     /// </summary>
     [RequireComponent(typeof(TerrariumSim))]
     public sealed class PeopleWorld : MonoBehaviour
     {
         public bool people = true, wildlife = true;
         [Range(0, 8)] public int tribeCount = 4;     // used when a world is generated
+        [Range(0, 8)] public int farmingTribes = 2;  // how many of them start as farmers
 
         TerrariumSim sim;
         public Land Land { get; private set; }
         public Wildlife Wild { get; private set; }
         public Society Society { get; private set; }
+        public Structures Structures { get; private set; }
         public bool Ready { get; private set; }
         Rng rng; float lastT; float dayAcc; int day; bool waiting;
 
@@ -30,7 +33,7 @@ namespace Terrarium
             public MaterialPropertyBlock mpb = new MaterialPropertyBlock();
             public float kind, minPx, maxBoost;
         }
-        Layer persons, huts, fires, animals;
+        Layer persons, huts, fires, animals, houses, granaries;
         readonly List<Layer> layers = new List<Layer>();
 
         void OnEnable()
@@ -42,6 +45,8 @@ namespace Terrarium
             huts = MakeLayer(AgentMeshes.Hut(), shader, 1, 9f, 10);
             animals = MakeLayer(AgentMeshes.Quadruped(.36f, .24f, .22f, false), shader, 2, 5f, 16);
             fires = MakeLayer(AgentMeshes.Fire(), shader, 3, 5f, 8);
+            houses = MakeLayer(AgentMeshes.Longhouse(), shader, 4, 10f, 6);
+            granaries = MakeLayer(AgentMeshes.Granary(), shader, 4, 6f, 6);
             if (sim.N > 0) OnGenerated();
         }
 
@@ -67,6 +72,8 @@ namespace Terrarium
             Wild = new Wildlife(Land, sim.N, sim.seed);
             Society = new Society(sim, Land, Wild, sim.seed);
             Society.chronicle = Chronicle;
+            Structures = new Structures(sim); Society.st = Structures;
+            planAsked = false;
             lastT = sim.SimTime;
         }
 
@@ -79,6 +86,13 @@ namespace Terrarium
             string season = ph < .25f ? "spring" : ph < .5f ? "summer" : ph < .75f ? "autumn" : "winter";
             Log.Add($"Year {Mathf.FloorToInt(day / 365f) + 1}, {season}: {s}");
             if (Log.Count > 300) Log.RemoveAt(0);
+        }
+
+        bool planAsked;
+        bool AskPlan()
+        {
+            var st = Structures;
+            return sim.RequestPlan(data => { if (Structures == st) { st.plan = data; st.planVersion++; } });
         }
 
         /// <summary>A line of numbers every fifteen days, for tuning: people, their condition, stores, herds, and the land's food.</summary>
@@ -103,10 +117,14 @@ namespace Terrarium
             if (Land == null) return;
             if (waiting)
             {
-                if (!Land.Refresh(true)) return;
+                // wait for the first summaries of the land and the first planning map
+                if (!planAsked) planAsked = AskPlan();
+                if (Structures.plan == null) return;
+                if (Land.version < 0 && !Land.Refresh(true)) return;
                 waiting = false;
                 if (wildlife) Wild.Populate();
-                if (people && tribeCount > 0) Society.Found(tribeCount);
+                if (people && tribeCount > 0) Society.Found(tribeCount, Mathf.Min(farmingTribes, tribeCount));
+                Structures.Flush();
                 Ready = true; lastT = sim.SimTime;
                 return;
             }
@@ -123,7 +141,10 @@ namespace Terrarium
                 if (wildlife) Wild.Day(phase, Society, Chronicle);
                 if (people) Society.Day(day, phase);
                 if (day % 15 == 0) Record(phase);
+                Structures.DecayWear(day);
+                if (day % 10 == 0) AskPlan();
             }
+            Structures.Flush();
             if (guard >= 40) dayAcc = 0;   // far behind (huge speed): skip rather than stall the frame
             float dayFrac = Mathf.Repeat(sim.SimTime / dayLen, 1f);
             if (wildlife) Wild.Move(dts, dayLen);
@@ -147,11 +168,19 @@ namespace Terrarium
                     {
                         foreach (var h in b.households)
                         {
+                            if (h.house != null && h.house.built) continue;   // farmers who have raised their longhouse
                             var hp = b.camp + h.hutOffset;
                             var hide = Color.Lerp(new Color(.62f, .52f, .38f), tc, .22f);
                             huts.list.Add(new Agent { a = new Vector4(hp.x, hp.y, h.hutYaw, 4.2f), b = new Vector4(hide.r, hide.g, hide.b, 0) });
                         }
                         fires.list.Add(new Agent { a = new Vector4(b.camp.x, b.camp.y, 0, 1.3f), b = new Vector4(.4f, .38f, .35f, 0) });
+                    }
+                    foreach (var bl in b.buildings)
+                    {
+                        if (!bl.built) continue;
+                        // timber and daub, a touch of the tribe's colour in the paint
+                        var wall = Color.Lerp(new Color(.55f, .45f, .34f), tc, .12f);
+                        (bl.type == BuildingType.Granary ? granaries : houses).list.Add(new Agent { a = new Vector4(bl.pos.x, bl.pos.y, bl.yaw, bl.lengthM), b = new Vector4(wall.r, wall.g, wall.b, 0) });
                     }
                     foreach (var p in b.People())
                     {
@@ -203,7 +232,12 @@ namespace Terrarium
         {
             if (!Ready) return "";
             var parts = new List<string>();
-            if (people) parts.Add($"{Society.Population} people in {Society.BandCount} bands");
+            if (people)
+            {
+                int villages = 0; float ha = 0;
+                foreach (var b in Society.AllBands) if (b.settled) { villages++; foreach (var f in b.fields) ha += f.Ha; }
+                parts.Add($"{Society.Population} people: {Society.BandCount - villages} bands, {villages} villages" + (villages > 0 ? $", {ha:0} ha of fields" : ""));
+            }
             if (wildlife) parts.Add($"{Wild.Count(Species.Deer)} deer, {Wild.Count(Species.Ibex)} ibex, {Wild.Count(Species.Wolf)} wolves");
             return string.Join("  ·  ", parts);
         }
@@ -218,13 +252,33 @@ namespace Terrarium
             {
                 int kids = 0, elders = 0; foreach (var p in near.People()) { if (p.Child) kids++; else if (p.Elder) elders++; }
                 float need = 0; foreach (var p in near.People()) need += p.Need;
-                lines.Add($"{near.name} band of the {near.tribe.name} ({near.tribe.era.ToLowerInvariant()})");
+                lines.Add($"{near.name}, {(near.settled ? "a village" : "a band")} of the {near.tribe.name} ({near.tribe.era.ToLowerInvariant()})");
                 lines.Add($"{near.Count} people in {near.households.Count} families: {kids} children, {elders} elders");
-                lines.Add(near.moving ? "Moving camp" : $"Food stored for {(need > 0 ? near.food / need : 0):0} days, firewood {near.wood:0} days");
+                lines.Add(near.moving ? "Moving camp" : $"{(near.settled ? "Grain and food" : "Food")} stored for {(need > 0 ? near.food / need : 0):0} days, firewood {near.wood:0} days");
+                if (near.settled)
+                {
+                    int houses = 0; foreach (var bl in near.buildings) if (bl.built && bl.type == BuildingType.Longhouse) houses++;
+                    float ha = 0, sown = 0; foreach (var f in near.fields) { ha += f.Ha; if (f.stage == FieldStage.Growing || f.stage == FieldStage.Ripe) sown += f.Ha; }
+                    lines.Add($"{houses} longhouses, {ha:0.0} ha of fields ({sown:0.0} ha under crop)" + (near.projects.Count > 0 ? $", working on a {near.projects[0].what}" : ""));
+                }
                 lines.Add(TraitLine(near.tribe));
             }
             var herd = Wild.Nearest(at, 30, false);
             if (herd != null) lines.Add(herd.species == Species.Wolf ? $"A pack of {herd.count} wolves" : $"A herd of {herd.count} {Wildlife.Names[(int)herd.species]}" + (herd.energy < .35f ? ", thin and hungry" : ""));
+            int ci = Structures.Cell(at), fid = Structures.fieldOf[ci];
+            if (Structures.kind[ci] == (byte)Ground.Field && fid > 0 && Structures.fields[fid] != null)
+            {
+                var f = Structures.fields[fid];
+                string what = f.stage switch
+                {
+                    FieldStage.Fallow => "resting under grass and weeds",
+                    FieldStage.Ploughed => "being hoed and sown",
+                    FieldStage.Growing => f.growth < .3f ? "green with young grain" : f.growth < .8f ? "grain growing tall" : "grain turning gold",
+                    FieldStage.Ripe => "ripe, waiting for the sickle",
+                    _ => "stubble"
+                };
+                lines.Add($"A field of {f.Ha:0.0} ha, {what}; soil {(f.fert > .75f ? "rich" : f.fert > .5f ? "fair" : "worn out")}, cropped {f.cropYears} years");
+            }
             int i = Land.Index(at);
             if (Land.IsShallowWater(i))
             {

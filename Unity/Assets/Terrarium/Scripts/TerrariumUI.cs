@@ -268,7 +268,10 @@ namespace Terrarium
                 float tc = life.tribeCount;
                 Slider("Tribes", ref tc, 0, 8, $"{Mathf.RoundToInt(tc)}");
                 life.tribeCount = Mathf.RoundToInt(tc);
-                GUILayout.Label("Forager tribes, each with its own temperament. The number of tribes applies when you regenerate.", small);
+                float fc = Mathf.Min(life.farmingTribes, life.tribeCount);
+                Slider("Farmers", ref fc, 0, Mathf.Max(1, life.tribeCount), $"{Mathf.RoundToInt(fc)}");
+                life.farmingTribes = Mathf.RoundToInt(fc);
+                GUILayout.Label("Each tribe has its own temperament. Farmers live in villages and sow fields; foragers may learn from them. Applies when you regenerate.", small);
             }
 
             Section("Shape the land");
@@ -289,7 +292,7 @@ namespace Terrarium
             GUI.skin = oldSkin;
         }
 
-        const float PanelHeight = 900;
+        const float PanelHeight = 940;
         static string Compass(Vector2 d)
         {
             // map +x is east, +z (cells) is south on screen? Use the sun: it is in the south at noon, toward (-x, +z).

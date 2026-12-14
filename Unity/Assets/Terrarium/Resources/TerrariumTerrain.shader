@@ -9,6 +9,10 @@ Shader "Terrarium/Terrain"
             #pragma target 4.5
             #include "UnityCG.cginc"
             #include "TerrariumCommon.hlsl"
+            Texture2D<float4> _TSt;               // what people made: kind, field id lo/hi, path wear
+            StructuredBuffer<float4> _TFields;    // per field: cover, stage, furrow direction, growth
+            float KindW(float4 s, float k) { return abs(s.x * 255 - k) < 0.5 ? 1 : 0; }
+            uint FieldId(float4 s) { return (uint)round(s.y * 255) + 256 * (uint)round(s.z * 255); }
 
             struct appdata { float3 pos : POSITION; float2 uv : TEXCOORD0; };
             struct v2f
@@ -93,6 +97,54 @@ Shader "Terrarium/Terrain"
                     float3 canopy = lerp(broad, float3(0.15, 0.25, 0.17), pv.w / (pv.z + pv.w + 1e-3)) * (0.8 + 0.3 * n2);
                     canopy = lerp(canopy, float3(0.88, 0.9, 0.93), smoothstep(0.001, 0.025, i.misc.w) * 0.6);
                     col = lerp(col, canopy, smoothstep(0.05, 0.6, tw) * 0.92);
+                }
+                // what people made: fields with their furrows and crops, house floors and yards, and paths
+                {
+                    float2 cf = xz + _TN * 0.5;                                  // cells
+                    float2 b0 = floor(cf - 0.5), fr = cf - 0.5 - b0;
+                    int2 q = int2(b0);
+                    float4 s00 = _TSt.Load(int3(q, 0)), s10 = _TSt.Load(int3(q + int2(1, 0), 0));
+                    float4 s01 = _TSt.Load(int3(q + int2(0, 1), 0)), s11 = _TSt.Load(int3(q + int2(1, 1), 0));
+                    float rag = (n3 - 0.5) * 0.3 + (n2 - 0.5) * 0.25;              // edges follow no ruler
+                    float wf = lerp(lerp(KindW(s00, 1), KindW(s10, 1), fr.x), lerp(KindW(s01, 1), KindW(s11, 1), fr.x), fr.y);
+                    float wy = lerp(lerp(KindW(s00, 4) + KindW(s00, 5), KindW(s10, 4) + KindW(s10, 5), fr.x),
+                                    lerp(KindW(s01, 4) + KindW(s01, 5), KindW(s11, 4) + KindW(s11, 5), fr.x), fr.y);
+                    if (wf > 0.01)
+                    {
+                        // the field this point belongs to: the nearest field cell of the four
+                        float4 sf = s00; float bd = 9;
+                        float2 offs[4] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(1, 1) };
+                        float4 ss[4] = { s00, s10, s01, s11 };
+                        [unroll] for (int k = 0; k < 4; k++) { float d = length(fr - offs[k]); if (KindW(ss[k], 1) > 0.5 && d < bd) { bd = d; sf = ss[k]; } }
+                        uint fid = FieldId(sf);
+                        float4 fd = _TFields[fid];
+                        // this field alone, so neighbouring fields keep a strip of grass between them
+                        float same[4]; [unroll] for (int k2 = 0; k2 < 4; k2++) same[k2] = KindW(ss[k2], 1) * (FieldId(ss[k2]) == fid ? 1 : 0);
+                        float wsame = lerp(lerp(same[0], same[1], fr.x), lerp(same[2], same[3], fr.x), fr.y);
+                        float stage = fd.y, growth = fd.w;
+                        float across = dot(cf, float2(sin(fd.z), -cos(fd.z))) * 6.0;   // furrows about a metre apart
+                        float fur = 0.5 + 0.5 * sin(across * 6.2831853);
+                        fur = lerp(fur, 0.5, saturate(fwidth(across) * 1.5));          // fade out when smaller than a pixel
+                        float3 soilC = float3(0.40, 0.30, 0.21) * (0.85 + 0.2 * nz);
+                        float3 fc;
+                        if (stage < 0.5) fc = lerp(_TGrass * 0.9, float3(0.56, 0.52, 0.30), 0.4) * (0.8 + 0.35 * nz);      // resting: grass and weeds
+                        else if (stage < 1.5) fc = soilC * (0.78 + 0.4 * fur);                                         // hoed
+                        else if (stage < 2.5)
+                        {
+                            float3 young = float3(0.33, 0.52, 0.18), tall = float3(0.40, 0.54, 0.19), gold = float3(0.70, 0.47, 0.13);
+                            float3 crop = growth < 0.6 ? lerp(young, tall, growth / 0.6) : lerp(tall, gold, smoothstep(0.65, 1.0, growth));
+                            float closed = smoothstep(0.3, 0.6, growth);                    // rows close over the soil
+                            fc = lerp(soilC, crop * (0.85 + 0.25 * n3), lerp(fur * saturate(growth * 3), 1, closed));
+                        }
+                        else if (stage < 3.5) fc = float3(0.75, 0.51, 0.14) * (0.85 + 0.25 * nz) * (0.9 + 0.12 * fur);    // ripe: colours here are linear, so wheat gold sits low in blue
+                        else fc = lerp(float3(0.52, 0.42, 0.22), soilC, 0.2 + 0.3 * fur) * (0.9 + 0.15 * nz);              // stubble
+                        float m = wsame + rag;
+                        col = lerp(col, fc, smoothstep(0.42, 0.58, m));
+                        col = lerp(col, _TGrass * 0.72, smoothstep(0.15, 0.38, m) * (1 - smoothstep(0.42, 0.58, m)) * 0.7);   // a grassy balk
+                    }
+                    col = lerp(col, float3(0.26, 0.19, 0.12) * (0.85 + 0.25 * nz), smoothstep(0.35, 0.65, wy + rag) * 0.9);   // floors and yards: trodden earth
+                    float wear = _TSt.SampleLevel(sampler_linear_clamp, guv, 0).w;
+                    col = lerp(col, float3(0.30, 0.23, 0.15) * (0.85 + 0.2 * n3), smoothstep(0.12, 0.55, wear + rag * 0.4) * 0.8);   // paths
                 }
                 // burn scars: blackened ground and ash, greening over as grass returns
                 float4 xx = _TX.SampleLevel(sampler_linear_clamp, guv, 0);

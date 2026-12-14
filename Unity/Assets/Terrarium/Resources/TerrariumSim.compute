@@ -21,6 +21,9 @@
 // Air = the atmosphere (256 x 256, TerrariumAir.compute): vapour (mm), cloud water (mm),
 //      rain (mm/h), lift (m/s).
 // G1, G2, G3 = static geology (TerrariumGeo.hlsl).
+// St = what people have made (RGBA8): kind / 255, field id low byte, high byte, path wear 0..1.
+//      Kinds: 1 field, 2 pasture, 4 building floor, 5 yard. Fields[id] = crop cover, stage,
+//      furrow direction, growth (written by the people simulation).
 #pragma kernel Flux
 #pragma kernel Water
 #pragma kernel Erode
@@ -34,6 +37,8 @@
 #pragma kernel Life
 #pragma kernel Glacier
 #pragma kernel Micro
+#pragma kernel StructEdit
+#pragma kernel Plan
 
 #include "TerrariumGeo.hlsl"
 
@@ -74,6 +79,11 @@ Texture2D<float4> P, G1, G2, G3, V, Q, O, X, C, T, Air;
 SamplerState sampler_linear_clamp;
 RWTexture2D<float4> RWF, oL1, oL2, oW, oS, oD, oE, oE2, oE3, oE4, oE5, oP, oV, oQ, oO, oX, oC, oT;
 RWTexture2D<float2> oHs;
+Texture2D<float4> St;
+StructuredBuffer<float4> Fields;
+RWTexture2D<unorm float4> oSt, oPlan;
+StructuredBuffer<uint2> Edits;   // cell index, packed RGBA8
+uint uNEdits;
 
 bool inside(int2 p) { return p.x >= 0 && p.y >= 0 && p.x < N && p.y < N; }
 int2 cl(int2 p) { return clamp(p, int2(0, 0), int2(N - 1, N - 1)); }
@@ -794,6 +804,16 @@ void Life(uint3 id : SV_DispatchThreadID)
         o.w = trees > 0.15 ? o.w + lyrs : max(0, o.w - lyrs * 8);
         o.w *= 1 - saturate((x.x > 0.3 ? 0.5 : 0) + (x.y > 0.55 ? 0.05 : 0)) * min(1, uDt);
     }
+    // ---- what people have made: a field holds its crop and nothing else, floors and yards are
+    // bare, pasture is grazed open, and well-trodden paths stay clear
+    {
+        float4 st = St[p];
+        int kind = (int)round(st.x * 255);
+        if (kind == 1) { uint fid = (uint)round(st.y * 255) + 256 * (uint)round(st.z * 255); v = float4(Fields[fid].x, 0, 0, 0); o.w = 0; }
+        else if (kind == 2) { v.yzw = 0; o.w = 0; }
+        else if (kind >= 4) { v = 0; o.w = 0; }
+        if (st.w > 0.05) { v.x *= 1 - 0.85 * st.w; v.yzw *= 1 - saturate(st.w * 3); }
+    }
     if (c.x > 0.5) v = 0;
     oL1[p] = float4(m[0], m[1], m[2], m[3]);
     oL2[p] = float4(m[4], coverOf(v), wet, max(sn, 0));
@@ -1047,4 +1067,34 @@ void Heights(uint3 id : SV_DispatchThreadID)
     if (!inside(p)) return;
     float h = terr(p);
     oHs[p] = float2(h, h + W[p].x);
+}
+
+// ---------------------------------------------------------------- people's edits and planning data
+// Scatter a batch of changes to the structure map.
+[numthreads(64, 1, 1)]
+void StructEdit(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= uNEdits) return;
+    uint2 e = Edits[id.x];
+    int2 q = int2(e.x % (uint)N, e.x / (uint)N);
+    uint v = e.y;
+    oSt[q] = float4(v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255) / 255.0;
+}
+
+// What a farmer or builder can see of every cell: slope, how fertile the soil is, which way the
+// ground falls, and whether it is water (1) or wooded (up to 0.8).
+[numthreads(8, 8, 1)]
+void Plan(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy);
+    if (!inside(p)) return;
+    float4 a = L1[p], b = L2[p], o = O[p], v = V[p];
+    float soil = a.y + a.z + a.w + b.x;
+    float m[5] = { a.x, a.y, a.z, a.w, b.x };
+    int ti = topType(m);
+    float fert = saturate(o.y) * saturate(soil / 0.5) * (0.55 + 0.45 * saturate(o.x)) * (0.6 + 0.4 * SoilFert[ti]);
+    float hx = Hs[cl(p + int2(1, 0))].x - Hs[cl(p - int2(1, 0))].x, hz = Hs[cl(p + int2(0, 1))].x - Hs[cl(p - int2(0, 1))].x;
+    float ang = frac(atan2(hz, hx) / 6.2831853 + 1);
+    float wf = (W[p].x > 0.05 || C[p].x > 0.5 || b.z > 0.85) ? 1 : saturate(v.z + v.w) * 0.8;
+    oPlan[p] = float4(saturate(slopeAt(p)), fert, ang, wf);
 }

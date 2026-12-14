@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -79,7 +80,7 @@ namespace Terrarium
         public float ActualSpeed => flowRate;
 
         ComputeShader cs;
-        int kFlux, kWater, kErode, kThermal, kBrush, kDerive, kEco, kHeights, kEcoInit, kGround, kLife, kGlacier, kMicro;
+        int kFlux, kWater, kErode, kThermal, kBrush, kDerive, kEco, kHeights, kEcoInit, kGround, kLife, kGlacier, kMicro, kStructEdit, kPlan;
         // Q = groundwater, V = plant cover, O = soil, X = fire and disturbance, C = ice, debris, boulders, permafrost
         PingPong L1, L2, W, S, P, V, Q, O, X, C;
         public RenderTexture PlantTex => V?.Cur;
@@ -119,6 +120,7 @@ namespace Terrarium
             kFlux = cs.FindKernel("Flux"); kWater = cs.FindKernel("Water"); kErode = cs.FindKernel("Erode");
             kThermal = cs.FindKernel("Thermal"); kBrush = cs.FindKernel("Brush"); kDerive = cs.FindKernel("Derive"); kEco = cs.FindKernel("Eco"); kHeights = cs.FindKernel("Heights"); kEcoInit = cs.FindKernel("EcoInit"); kGround = cs.FindKernel("Ground");
             kLife = cs.FindKernel("Life"); kGlacier = cs.FindKernel("Glacier"); kMicro = cs.FindKernel("Micro");
+            kStructEdit = cs.FindKernel("StructEdit"); kPlan = cs.FindKernel("Plan");
             Air = new Atmosphere();
             if (seed == 0) seed = UnityEngine.Random.Range(1, 999999);
             if (started) Generate();
@@ -134,6 +136,8 @@ namespace Terrarium
             L1?.Release(); L2?.Release(); W?.Release(); S?.Release(); P?.Release(); V?.Release(); Q?.Release(); O?.Release(); X?.Release(); C?.Release();
             if (G1) Destroy(G1); if (G2) Destroy(G2); if (G3) Destroy(G3); if (E2) E2.Release(); if (E3) E3.Release(); if (E4) E4.Release(); if (E5) E5.Release();
             if (F) F.Release(); if (D) D.Release(); if (E) E.Release(); if (Hs) Hs.Release(); if (Tm) Tm.Release();
+            if (St) St.Release(); if (PlanRT) PlanRT.Release(); St = PlanRT = null;
+            fieldBuf?.Release(); editBuf?.Release(); fieldBuf = editBuf = null; planPending = false;
             L1 = L2 = W = S = P = V = Q = O = X = C = null; F = D = E = E2 = E3 = E4 = E5 = Hs = Tm = null; G1 = G2 = G3 = null;
         }
 
@@ -187,7 +191,9 @@ namespace Terrarium
             Tm = MakeRT(N, GraphicsFormat.R16G16B16A16_SFloat, FilterMode.Bilinear);
             F = MakeRT(N, GraphicsFormat.R32G32B32A32_SFloat);
             Hs = MakeRT(N, GraphicsFormat.R32G32_SFloat);
-            D = MakeRT(N, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Bilinear);   // full float: half precision steps heights by 0.5 m up high, which drew terraces
+            D = MakeRT(N, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Bilinear);
+            St = MakeRT(N, GraphicsFormat.R8G8B8A8_UNorm); PlanRT = MakeRT(N, GraphicsFormat.R8G8B8A8_UNorm);
+            fieldBuf = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 1024, 16); fieldBuf.SetData(new Vector4[1024]);   // full float: half precision steps heights by 0.5 m up high, which drew terraces
             int ecoStep = Mathf.Max(2, N / 256); EcoSize = N / ecoStep;
             E = MakeRT(EcoSize, GraphicsFormat.R32G32B32A32_SFloat);
             E2 = MakeRT(EcoSize, GraphicsFormat.R32G32B32A32_SFloat);
@@ -196,7 +202,7 @@ namespace Terrarium
             E5 = MakeRT(EcoSize, GraphicsFormat.R32G32B32A32_SFloat);
             G1 = StaticTex(World.G1); G2 = StaticTex(World.G2); G3 = StaticTex(World.G3);
             Upload(L1.Cur, World.L1); Upload(L2.Cur, World.L2); Upload(W.Cur, World.W); Upload(Q.Cur, World.Q);
-            Clear(S.Cur); Clear(F); Clear(P.Cur); Clear(O.Cur); Clear(X.Cur); Clear(C.Cur); Clear(Tm);
+            Clear(S.Cur); Clear(St); Clear(F); Clear(P.Cur); Clear(O.Cur); Clear(X.Cur); Clear(C.Cur); Clear(Tm);
             cs.SetInt("uEcoStep", ecoStep);
             tide = World.tide; wave = World.wave;
             SimTime = 0; Eco = null; Eco2 = null; Eco3 = null; Eco4 = null; Eco5 = null; EcoVersion = 0; ecoPending = false; ecoTimer = 0;
@@ -333,6 +339,49 @@ namespace Terrarium
             cs.SetTexture(k, "V", V.Cur);
             cs.SetTexture(k, "O", O.Cur); cs.SetTexture(k, "X", X.Cur); cs.SetTexture(k, "C", C.Cur);
             cs.SetTexture(k, "T", Tm); cs.SetTexture(k, "Air", Air.Cur);
+            cs.SetTexture(k, "St", St);
+        }
+
+        // ---------------------------------------------------------------- people's marks on the land
+        RenderTexture St, PlanRT;
+        GraphicsBuffer fieldBuf, editBuf;
+        bool planPending;
+        /// <summary>The structure map: fields, pasture, building floors and yards, path wear (see TerrariumSim.compute).</summary>
+        public RenderTexture StructTex => St;
+
+        /// <summary>Write changed cells of the structure map: x = cell index, y = packed RGBA8 (kind, field id low, high, wear).</summary>
+        public void ApplyStructEdits(List<Vector2Int> edits)
+        {
+            if (St == null || edits.Count == 0) return;
+            if (editBuf == null || editBuf.count < edits.Count) { editBuf?.Release(); editBuf = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Mathf.NextPowerOfTwo(edits.Count), 8); }
+            editBuf.SetData(edits);
+            cs.SetInt("uNEdits", edits.Count);
+            cs.SetBuffer(kStructEdit, "Edits", editBuf); cs.SetTexture(kStructEdit, "oSt", St);
+            cs.Dispatch(kStructEdit, (edits.Count + 63) / 64, 1, 1);
+        }
+
+        /// <summary>Per-field crop state read by the plants and drawn by the terrain: cover, stage, furrow direction, growth.</summary>
+        public void SetFields(Vector4[] data, int count)
+        {
+            if (St == null) return;
+            if (fieldBuf.count < count) { fieldBuf.Release(); fieldBuf = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Mathf.NextPowerOfTwo(count), 16); }
+            fieldBuf.SetData(data, 0, 0, Mathf.Min(count, data.Length));
+        }
+
+        /// <summary>Ask for a fresh copy of the planning map (slope, fertility, aspect, water or woods per cell, RGBA8); the callback gets it when it arrives.</summary>
+        public bool RequestPlan(Action<byte[]> done)
+        {
+            if (St == null || planPending) return false;
+            Bind(kPlan); cs.SetTexture(kPlan, "oPlan", PlanRT);
+            cs.Dispatch(kPlan, Groups, Groups, 1);
+            planPending = true; int n = N;
+            AsyncGPUReadback.Request(PlanRT, 0, req =>
+            {
+                planPending = false;
+                if (req.hasError || n != N) return;
+                done(req.GetData<byte>().ToArray());
+            });
+            return true;
         }
 
         void Heights()
@@ -395,7 +444,7 @@ namespace Terrarium
             float slip = Climate.pendingSlip; Climate.pendingSlip = 0;
             cs.SetFloat("uQuakeSlip", slip);
             cs.SetVector("uIgnite", ignite); ignite = Vector4.zero;
-            Bind(kLife);
+            Bind(kLife); cs.SetBuffer(kLife, "Fields", fieldBuf);
             cs.SetTexture(kLife, "oL1", L1.Next); cs.SetTexture(kLife, "oL2", L2.Next); cs.SetTexture(kLife, "oW", W.Next);
             cs.SetTexture(kLife, "oV", V.Next); cs.SetTexture(kLife, "oO", O.Next); cs.SetTexture(kLife, "oX", X.Next); cs.SetTexture(kLife, "oC", C.Next);
             cs.Dispatch(kLife, g, g, 1);
@@ -583,6 +632,7 @@ namespace Terrarium
             Shader.SetGlobalTexture("_TG3", G3);
             Shader.SetGlobalTexture("_TC", C.Cur); Shader.SetGlobalTexture("_TX", X.Cur); Shader.SetGlobalTexture("_TO", O.Cur);
             Shader.SetGlobalTexture("_TMicro", Tm); Shader.SetGlobalTexture("_TAir", Air.Cur);
+            Shader.SetGlobalTexture("_TSt", St); Shader.SetGlobalBuffer("_TFields", fieldBuf);
             Shader.SetGlobalFloat("gUpTot", upTot);
             Shader.SetGlobalFloat("_TTempSea", Climate.temp);
             Shader.SetGlobalFloat("_TRelief", relief);

@@ -52,6 +52,32 @@ namespace Terrarium
                 }
             }
 
+            /// <summary>A gable roof along z: eaves at y0 over a width w, ridge at y1, length l.</summary>
+            public void Roof(Vector3 c, float w, float l, float y0, float y1, float tone, float accent = 1)
+            {
+                float hw = w * .5f, hl = l * .5f;
+                Vector3 eL0 = c + new Vector3(-hw, y0, -hl), eL1 = c + new Vector3(-hw, y0, hl), eR0 = c + new Vector3(hw, y0, -hl), eR1 = c + new Vector3(hw, y0, hl);
+                Vector3 r0 = c + new Vector3(0, y1, -hl), r1 = c + new Vector3(0, y1, hl);
+                Quad(eL0, eL1, r1, r0, tone, accent); Quad(eR1, eR0, r0, r1, tone * .9f, accent);
+                Tri(eL0, r0, eR0, tone * .8f, accent); Tri(eR1, r1, eL1, tone * .8f, accent);
+            }
+            void Quad(Vector3 a, Vector3 b2, Vector3 c, Vector3 d, float tone, float accent)
+            {
+                var nn = Vector3.Cross(b2 - a, d - a).normalized; if (nn.y < 0) nn = -nn;
+                int k = v.Count;
+                v.Add(a); v.Add(b2); v.Add(c); v.Add(d);
+                for (int i = 0; i < 4; i++) { n.Add(nn); uv.Add(new Vector2(tone, accent)); }
+                t.Add(k); t.Add(k + 1); t.Add(k + 2); t.Add(k); t.Add(k + 2); t.Add(k + 3);
+            }
+            void Tri(Vector3 a, Vector3 b2, Vector3 c, float tone, float accent)
+            {
+                var nn = Vector3.Cross(b2 - a, c - a).normalized;
+                int k = v.Count;
+                v.Add(a); v.Add(b2); v.Add(c);
+                for (int i = 0; i < 3; i++) { n.Add(nn); uv.Add(new Vector2(tone, accent)); }
+                t.Add(k); t.Add(k + 1); t.Add(k + 2);
+            }
+
             public Mesh Make(string name)
             {
                 var m = new Mesh { name = name };
@@ -105,6 +131,31 @@ namespace Terrarium
                 b.Box(new Vector3(.04f, by + neck + bodyH * .1f + .12f, .33f), new Vector3(.025f, .18f, .025f), .6f);
             }
             return b.Make("Animal");
+        }
+
+        /// <summary>A timber longhouse, 1 long along z: wattle-and-daub walls under a steep thatched roof
+        /// (accent), a doorway in the gable end, smoke hole at the ridge.</summary>
+        public static Mesh Longhouse()
+        {
+            var b = new B();
+            b.Box(new Vector3(0, .065f, 0), new Vector3(.32f, .13f, .9f), .85f);                  // walls
+            b.Roof(Vector3.zero, .42f, 1f, .1f, .34f, 1f);                                         // thatch
+            b.Box(new Vector3(0, .055f, .452f), new Vector3(.09f, .11f, .01f), .18f);            // doorway
+            b.Box(new Vector3(0, .345f, -.1f), new Vector3(.04f, .03f, .07f), .3f);              // smoke hole
+            return b.Make("Longhouse");
+        }
+
+        /// <summary>A granary on posts, 1 long: raised floor, plank walls, thatch.</summary>
+        public static Mesh Granary()
+        {
+            var b = new B();
+            foreach (var x in new[] { -.3f, .3f })
+                foreach (var z in new[] { -.36f, .36f })
+                    b.Box(new Vector3(x, .14f, z), new Vector3(.07f, .28f, .07f), .6f);              // posts
+            b.Box(new Vector3(0, .3f, 0), new Vector3(.74f, .05f, .9f), .7f);                     // floor
+            b.Box(new Vector3(0, .45f, 0), new Vector3(.66f, .26f, .82f), .85f);                  // walls
+            b.Roof(new Vector3(0, 0, 0), .86f, 1f, .56f, .9f, 1f);
+            return b.Make("Granary");
         }
 
         /// <summary>A campfire: a ring of stones and glowing embers.</summary>
