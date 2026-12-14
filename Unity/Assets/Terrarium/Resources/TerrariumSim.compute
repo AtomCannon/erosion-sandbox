@@ -1025,6 +1025,8 @@ void Derive(uint3 id : SV_DispatchThreadID)
 // E3 = plant cover (grass, shrubs, broadleaf, conifer)
 // E4 = glacier ice (m), groundwater saturation, organic matter, pH
 // E5 = permafrost, fire (burning > 1, else scar), stand age (years), boulders
+RWStructuredBuffer<uint> IceMax;   // written by Eco: the thickest glacier ice on the map (float bits)
+
 [numthreads(8, 8, 1)]
 void Eco(uint3 id : SV_DispatchThreadID)
 {
@@ -1045,6 +1047,11 @@ void Eco(uint3 id : SV_DispatchThreadID)
             e5 += float4(c.w, x.x > 0.02 ? 1 + x.x : x.y, o.w, c.z);
             cnt++;
         }
+    // the thickest ice anywhere on the map: with none, the glacier kernels need not run at all
+    float iceMax = 0;
+    for (int j1 = 0; j1 < uEcoStep; j1++)
+        for (int i1 = 0; i1 < uEcoStep; i1++) iceMax = max(iceMax, C[g * uEcoStep + int2(i1, j1)].x);
+    if (iceMax > 0) InterlockedMax(IceMax[0], asuint(iceMax));
     int2 c0 = g * uEcoStep + uEcoStep / 2;
     float4 a0 = L1[c0], b0 = L2[c0];
     int ti = 0; if (b0.x > 0.01) ti = 4; else if (a0.w > 0.01) ti = 3; else if (a0.z > 0.01) ti = 2; else if (a0.y > 0.01) ti = 1;

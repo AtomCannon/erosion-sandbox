@@ -24,10 +24,25 @@ namespace Terrarium
         public GraphicsBuffer BroadleafArgs { get; }
         public GraphicsBuffer ConiferArgs { get; }
         public GraphicsBuffer BoulderArgs { get; }
+        // what is drawn this frame: trees in view, split into full and simple meshes by their size on screen
+        public GraphicsBuffer BroadleafNear { get; }
+        public GraphicsBuffer BroadleafFar { get; }
+        public GraphicsBuffer ConiferNear { get; }
+        public GraphicsBuffer ConiferFar { get; }
+        public GraphicsBuffer BouldersSeen { get; }
+        public GraphicsBuffer BroadleafNearArgs { get; }
+        public GraphicsBuffer BroadleafFarArgs { get; }
+        public GraphicsBuffer ConiferNearArgs { get; }
+        public GraphicsBuffer ConiferFarArgs { get; }
+        public GraphicsBuffer BouldersSeenArgs { get; }
+        GraphicsBuffer dummy;
+        readonly int kCull; float lod;
+        readonly Vector4[] planeVecs = new Vector4[6];
+        readonly Plane[] planes = new Plane[6];
         public int LastCount { get; private set; }
         public int LastBoulders { get; private set; }
 
-        public TreePlacer(TerrariumSim sim, Mesh broadleaf, Mesh conifer, Mesh boulder)
+        public TreePlacer(TerrariumSim sim, Mesh broadleaf, Mesh conifer, Mesh boulder, Mesh broadleafFar, Mesh coniferFar)
         {
             this.sim = sim;
             cs = Resources.Load<ComputeShader>("TerrariumTrees");
@@ -41,11 +56,53 @@ namespace Terrarium
             ConiferArgs = Args(conifer);
             BoulderArgs = Args(boulder);
             countReadback = new GraphicsBuffer(GraphicsBuffer.Target.Raw, 3, 4);
+            kCull = cs.FindKernel("Cull");
+            BroadleafNear = new GraphicsBuffer(GraphicsBuffer.Target.Append, cap, 32);
+            BroadleafFar = new GraphicsBuffer(GraphicsBuffer.Target.Append, cap, 32);
+            ConiferNear = new GraphicsBuffer(GraphicsBuffer.Target.Append, cap, 32);
+            ConiferFar = new GraphicsBuffer(GraphicsBuffer.Target.Append, cap, 32);
+            BouldersSeen = new GraphicsBuffer(GraphicsBuffer.Target.Append, cap * 3, 32);
+            dummy = new GraphicsBuffer(GraphicsBuffer.Target.Append, 1, 32);
+            BroadleafNearArgs = Args(broadleaf); BroadleafFarArgs = Args(broadleafFar);
+            ConiferNearArgs = Args(conifer); ConiferFarArgs = Args(coniferFar);
+            BouldersSeenArgs = Args(boulder);
+        }
+
+        /// <summary>Every frame: keep what the camera sees, and send small trees to the simple meshes.</summary>
+        public void Cull(Camera cam, float lodPx, bool boulders)
+        {
+            GeometryUtility.CalculateFrustumPlanes(cam, planes);
+            for (int i = 0; i < 6; i++) planeVecs[i] = new Vector4(planes[i].normal.x, planes[i].normal.y, planes[i].normal.z, planes[i].distance);
+            cs.SetVectorArray("Planes", planeVecs);
+            cs.SetVector("CamPos", cam.transform.position);
+            float h = Mathf.Max(1, cam.pixelHeight);
+            cs.SetInt("Ortho", cam.orthographic ? 1 : 0);
+            cs.SetFloat("PxPerUnit", cam.orthographic ? h / (2 * cam.orthographicSize) : h / (2 * Mathf.Tan(cam.fieldOfView * .5f * Mathf.Deg2Rad)));
+            lod = lodPx;
+            float vex = TerrariumSim.VEX;
+            Sift(Broadleaf, BroadleafArgs, BroadleafNear, BroadleafFar, BroadleafNearArgs, BroadleafFarArgs, 20f * vex, perRow * perRow);
+            Sift(Conifer, ConiferArgs, ConiferNear, ConiferFar, ConiferNearArgs, ConiferFarArgs, 26f * vex, perRow * perRow);
+            if (boulders) Sift(Boulders, BoulderArgs, BouldersSeen, null, BouldersSeenArgs, null, 3f * vex, perRow * perRow * 3);
+        }
+
+        void Sift(GraphicsBuffer src, GraphicsBuffer srcArgs, GraphicsBuffer near, GraphicsBuffer far, GraphicsBuffer nearArgs, GraphicsBuffer farArgs, float hPerSize, int cap)
+        {
+            near.SetCounterValue(0);
+            if (far != null) far.SetCounterValue(0);
+            cs.SetFloat("HPerSize", hPerSize);
+            cs.SetFloat("LodPx", far != null ? lod : 0);
+            cs.SetBuffer(kCull, "Src", src);
+            cs.SetBuffer(kCull, "SrcArgs", srcArgs);
+            cs.SetBuffer(kCull, "Near", near);
+            cs.SetBuffer(kCull, "Far", far ?? dummy);
+            cs.Dispatch(kCull, (cap + 63) / 64, 1, 1);
+            GraphicsBuffer.CopyCount(near, nearArgs, 4);
+            if (far != null) GraphicsBuffer.CopyCount(far, farArgs, 4);
         }
 
         static GraphicsBuffer Args(Mesh m)
         {
-            var b = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 1, GraphicsBuffer.IndirectDrawIndexedArgs.size);
+            var b = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments | GraphicsBuffer.Target.Raw, 1, GraphicsBuffer.IndirectDrawIndexedArgs.size);
             b.SetData(new[] { new GraphicsBuffer.IndirectDrawIndexedArgs { indexCountPerInstance = m.GetIndexCount(0), instanceCount = 0, startIndex = m.GetIndexStart(0), baseVertexIndex = m.GetBaseVertex(0), startInstance = 0 } });
             return b;
         }
@@ -89,6 +146,8 @@ namespace Terrarium
         {
             Broadleaf?.Release(); Conifer?.Release(); Boulders?.Release();
             BroadleafArgs?.Release(); ConiferArgs?.Release(); BoulderArgs?.Release(); countReadback?.Release();
+            BroadleafNear?.Release(); BroadleafFar?.Release(); ConiferNear?.Release(); ConiferFar?.Release(); BouldersSeen?.Release(); dummy?.Release();
+            BroadleafNearArgs?.Release(); BroadleafFarArgs?.Release(); ConiferNearArgs?.Release(); ConiferFarArgs?.Release(); BouldersSeenArgs?.Release();
         }
     }
 }

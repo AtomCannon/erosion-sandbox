@@ -26,6 +26,28 @@ namespace Terrarium
             return Make("Broadleaf tree", v, n, uv, t);
         }
 
+        /// <summary>The broadleaf crown for trees a few pixels tall: the same shape with a fifth of the facets, no trunk.</summary>
+        public static Mesh BroadleafFar()
+        {
+            var v = new List<Vector3>(); var n = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+            var ico = Icosphere(0);
+            foreach (var p in ico.verts)
+            {
+                var q = new Vector3(p.x * 0.42f, 0.64f + p.y * 0.33f, p.z * 0.42f);
+                v.Add(q); n.Add(p); uv.Add(new Vector2(1, q.y));
+            }
+            t.AddRange(ico.tris);
+            return Make("Broadleaf tree (far)", v, n, uv, t);
+        }
+
+        /// <summary>The conifer for trees a few pixels tall: one tapering cone with the same outline.</summary>
+        public static Mesh ConiferFar()
+        {
+            var v = new List<Vector3>(); var n = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+            Cone(v, n, uv, t, 0.14f, 1.00f, 0.34f, 6);
+            return Make("Conifer (far)", v, n, uv, t);
+        }
+
         /// <summary>A lumpy, flattened block of rock (1 across, base at the origin), uv.x = 0.</summary>
         public static Mesh Boulder()
         {

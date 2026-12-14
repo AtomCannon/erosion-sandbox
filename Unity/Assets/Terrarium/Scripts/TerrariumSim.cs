@@ -41,6 +41,8 @@ namespace Terrarium
         [Range(0, 10)] public float upliftMm = 0;
         [Tooltip("Most simulation steps in one rendered frame.")]
         [Range(1, 64)] public int maxStepsPerFrame = 48;
+        [Tooltip("At high speeds the simulation only takes the time left over above this frame rate.")]
+        [Range(20, 120)] public float minFps = 50;
         public bool paused;
 
         [Header("Physics")]
@@ -138,6 +140,7 @@ namespace Terrarium
             if (F) F.Release(); if (D) D.Release(); if (E) E.Release(); if (Hs) Hs.Release(); if (Tm) Tm.Release();
             if (St) St.Release(); if (PlanRT) PlanRT.Release(); St = PlanRT = null;
             fieldBuf?.Release(); editBuf?.Release(); fieldBuf = editBuf = null; planPending = false;
+            iceMaxBuf?.Release(); iceMaxBuf = null;
             L1 = L2 = W = S = P = V = Q = O = X = C = null; F = D = E = E2 = E3 = E4 = E5 = Hs = Tm = null; G1 = G2 = G3 = null;
         }
 
@@ -243,12 +246,14 @@ namespace Terrarium
         {
             if (L1 == null) return;
             float frameDt = Mathf.Min(Time.deltaTime, 0.1f);
-            // Frame budget: never let the simulation drag the frame rate below about 30 fps.
-            // Uses a smoothed frame time so one-off hitches (a screenshot, a regenerate) don't stall it.
+            // Frame budget: at high speeds the simulation takes whatever the frame rate can spare above
+            // minFps, and no more. Each step costs about the same, so a few fewer steps a frame keeps the
+            // picture fluid for only a small loss of speed. Uses a smoothed frame time so one-off hitches
+            // (a screenshot, a regenerate) don't stall it, and adjusts gently so frame times stay even.
             float raw = Mathf.Min(Time.unscaledDeltaTime, .25f);
-            smoothDt = Mathf.Lerp(smoothDt, raw, .1f);
-            if (smoothDt > 1f / 30f) budget = Mathf.Max(1, budget * .93f);
-            else if (smoothDt < 1f / 40f) budget = Mathf.Min(maxStepsPerFrame, budget + .5f);
+            smoothDt = Mathf.Lerp(smoothDt, raw, .08f);
+            if (smoothDt > 1f / minFps) budget = Mathf.Max(1, budget * .96f);
+            else if (smoothDt < 1f / (minFps + 12f)) budget = Mathf.Min(maxStepsPerFrame, budget + .25f);
             budget = Mathf.Min(budget, maxStepsPerFrame);
             // Speed is a multiple of real time: at 1 the water moves exactly as fast as real water.
             // There is a step every frame, as long as it needs to be (up to DT), so the water, waves
@@ -458,9 +463,10 @@ namespace Terrarium
             cs.Dispatch(kLife, g, g, 1);
             L1.Swap(); L2.Swap(); W.Swap(); V.Swap(); O.Swap(); X.Swap(); C.Swap();
             upTot += upliftMm * .001f * lyrs + slip;
-            // glaciers flow, grind and leave moraines (in short sub-steps: ice flow is stiff)
+            // glaciers flow, grind and leave moraines (in short sub-steps: ice flow is stiff); with no ice
+            // anywhere on the map these sixteen passes would only copy the textures, so they are skipped
             cs.SetFloat("uDt", acc / GlacierSubsteps);
-            for (int k = 0; k < GlacierSubsteps; k++)
+            for (int k = 0; k < (IceAnywhere ? GlacierSubsteps : 0); k++)
             {
                 Heights();
                 Bind(kGlacier);
@@ -508,14 +514,27 @@ namespace Terrarium
             Derive();
         }
 
+        GraphicsBuffer iceMaxBuf; readonly uint[] zero1 = new uint[1];
+        float iceSeenAt = -999;   // real time when ice was last seen anywhere on the map
+        /// <summary>True while there is glacier ice somewhere (or was in the last minute): otherwise the glacier substeps are skipped.</summary>
+        public bool IceAnywhere => Time.realtimeSinceStartup - iceSeenAt < 60f;
+
         void RequestEco()
         {
+            if (iceMaxBuf == null) iceMaxBuf = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 1, 4);
+            iceMaxBuf.SetData(zero1);
+            cs.SetBuffer(kEco, "IceMax", iceMaxBuf);
             Bind(kEco); cs.SetTexture(kEco, "oE", E); cs.SetTexture(kEco, "oE2", E2); cs.SetTexture(kEco, "oE3", E3);
             cs.SetTexture(kEco, "oE4", E4); cs.SetTexture(kEco, "oE5", E5);
             int g = (EcoSize + 7) / 8;
             cs.Dispatch(kEco, g, g, 1);
             ecoPending = true;
             int n = N;
+            AsyncGPUReadback.Request(iceMaxBuf, req =>
+            {
+                if (req.hasError) return;
+                if (System.BitConverter.Int32BitsToSingle((int)req.GetData<uint>()[0]) > 0) iceSeenAt = Time.realtimeSinceStartup;
+            });
             AsyncGPUReadback.Request(E, 0, req =>
             {
                 ecoPending = false;

@@ -7,6 +7,7 @@
 // Boulders sit where rockfall, weathering granite or glaciers left them. Lighting that costs a lot
 // (the cast-shadow march) is done here once per object instead of once per vertex.
 #pragma kernel Place
+#pragma kernel Cull
 
 struct Tree { float4 pos; float4 info; };   // pos = x, y, z, size (negative: dead). info = rotation, shade, snow, hash
 AppendStructuredBuffer<Tree> Broadleaf, Conifer, Boulders;
@@ -88,4 +89,32 @@ void Place(uint3 id : SV_DispatchThreadID)
     t.pos = float4(base, snag ? -size : size);
     t.info = float4(h1 * 6.2831853, shade(base + float3(0, 15 * VEX * size, 0)), snow, h2);
     if (broad) Broadleaf.Append(t); else Conifer.Append(t);
+}
+
+// ---------------------------------------------------------------- per-frame culling and detail
+// Every frame the full lists are sifted: trees outside the view are dropped, and trees that are only
+// a few pixels tall on screen go to a simple mesh (no one can see the facets of a crown ten pixels
+// high), so the forest costs what is on screen rather than what is on the map.
+StructuredBuffer<Tree> Src;
+ByteAddressBuffer SrcArgs;                 // the source list's draw arguments: instance count at byte 4
+AppendStructuredBuffer<Tree> Near, Far;
+float4 Planes[6];
+float3 CamPos;
+float PxPerUnit;                           // orthographic: pixels per world unit; perspective: at unit distance
+int Ortho;
+float LodPx;                               // below this many pixels tall a tree gets the simple mesh
+float HPerSize;                            // world height of a size-1 object of this kind
+
+[numthreads(64, 1, 1)]
+void Cull(uint3 id : SV_DispatchThreadID)
+{
+    uint n = SrcArgs.Load(4);
+    if (id.x >= n) return;
+    Tree t = Src[id.x];
+    float h = HPerSize * abs(t.pos.w);
+    float3 c = t.pos.xyz + float3(0, h * 0.5, 0);
+    float r = h * 0.75 + 0.5;
+    [unroll] for (int i = 0; i < 6; i++) if (dot(Planes[i].xyz, c) + Planes[i].w < -r) return;
+    float px = Ortho ? h * PxPerUnit : h * PxPerUnit / max(distance(CamPos, c), 0.01);
+    if (px < LodPx) Far.Append(t); else Near.Append(t);
 }

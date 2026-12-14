@@ -11,6 +11,7 @@ namespace Terrarium
     /// Heights come straight from the simulation textures in the vertex shader.
     /// </summary>
     [RequireComponent(typeof(TerrariumSim))]
+    [DefaultExecutionOrder(100)]   // after the camera has moved, so culling uses this frame's view
     public sealed class TerrariumView : MonoBehaviour
     {
         [Tooltip("Higher values use coarser meshes (faster). 1 = about one vertex per pixel.")]
@@ -18,13 +19,19 @@ namespace Terrarium
         [Range(1000, 30000)] public int rainStreaks = 14000;
         public bool drawTrees = true;
         public bool drawClouds = true;
+        [Tooltip("Ray-march the clouds at half the screen resolution (they are soft, so it looks the same at a quarter of the cost).")]
+        public bool halfResClouds = true;
+        Material cloudComposite; RenderTexture cloudRT; CommandBuffer cloudCmd;
         [Range(16, 96)] public int cloudSteps = 56;
         [Range(0.005f, 0.2f)] public float cloudExtinction = 0.05f;   // lower = clouds more see-through
         public Camera viewCamera;
 
         TerrariumSim sim;
         Material terrainMat, waterMat, skirtEarth, skirtWater, rainMat, broadleafMat, coniferMat, boulderMat, cloudMat;
-        Mesh broadleafMesh, coniferMesh, boulderMesh, cubeMesh;
+        Mesh broadleafMesh, coniferMesh, boulderMesh, cubeMesh, broadleafFarMesh, coniferFarMesh;
+        MaterialPropertyBlock treePropsF, treePropsCF;
+        [Tooltip("Trees shorter than this many pixels on screen are drawn with a simpler mesh.")]
+        [Range(0, 40)] public float treeLodPx = 14;
         MaterialPropertyBlock treeProps, treePropsC, treePropsB;
         Texture3D cloudNoise;
         TreePlacer trees;
@@ -54,10 +61,19 @@ namespace Terrarium
             coniferMat = new Material(broadleafMat); coniferMat.SetFloat("_Kind", 1);
             boulderMat = new Material(broadleafMat); boulderMat.SetFloat("_Kind", 2);
             broadleafMesh = TreeMeshes.Broadleaf(); coniferMesh = TreeMeshes.Conifer(); boulderMesh = TreeMeshes.Boulder();
+            broadleafFarMesh = TreeMeshes.BroadleafFar(); coniferFarMesh = TreeMeshes.ConiferFar();
+            treePropsF = new MaterialPropertyBlock(); treePropsCF = new MaterialPropertyBlock();
             treeProps = new MaterialPropertyBlock(); treePropsC = new MaterialPropertyBlock(); treePropsB = new MaterialPropertyBlock();
             cloudMat = new Material(Resources.Load<Shader>("TerrariumCloud"));
             cloudNoise = CloudNoise.Make(64, 7);
             cloudMat.SetTexture("_CloudNoise", cloudNoise);
+            cloudComposite = new Material(Resources.Load<Shader>("TerrariumCloudComposite"));
+            cloudComposite.SetFloat("_FlipY", 1);   // the half-size target comes back upside down in URP's frame
+            cloudCmd = new CommandBuffer { name = "Terrarium clouds (half resolution)" };
+            // nothing here samples the depth or colour copies, and nothing is lit by URP's lights, so
+            // the full-screen copies URP would make at 4K every frame are pure cost
+            if (GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urp)
+            { urp.supportsCameraDepthTexture = false; urp.supportsCameraOpaqueTexture = false; }
             cubeMesh = BuildCube();
         }
 
@@ -68,7 +84,9 @@ namespace Terrarium
             if (skirtMesh) Destroy(skirtMesh);
             if (rainMesh) Destroy(rainMesh);
             if (broadleafMesh) Destroy(broadleafMesh); if (coniferMesh) Destroy(coniferMesh); if (boulderMesh) Destroy(boulderMesh);
+            if (broadleafFarMesh) Destroy(broadleafFarMesh); if (coniferFarMesh) Destroy(coniferFarMesh);
             if (cubeMesh) Destroy(cubeMesh); if (cloudNoise) Destroy(cloudNoise);
+            if (cloudRT) { cloudRT.Release(); Destroy(cloudRT); } cloudCmd?.Release(); cloudCmd = null;
             trees?.Dispose(); trees = null;
             builtFor = -1;
         }
@@ -82,7 +100,7 @@ namespace Terrarium
             if (skirtMesh) Destroy(skirtMesh);
             skirtMesh = BuildSkirt(N);
             trees?.Dispose();
-            trees = new TreePlacer(sim, broadleafMesh, coniferMesh, boulderMesh);
+            trees = new TreePlacer(sim, broadleafMesh, coniferMesh, boulderMesh, broadleafFarMesh, coniferFarMesh);
             builtFor = N;
         }
 
@@ -231,16 +249,17 @@ namespace Terrarium
             if (treesOn)
             {
                 trees.Update(Time.unscaledDeltaTime);
+                bool rocks = minStep <= 2;
+                trees.Cull(cam, treeLodPx, rocks);
                 var wb = new Bounds(Vector3.up * (sim.Relief * .5f) * VEX, new Vector3(N + 20, (sim.Relief + 120) * VEX, N + 20));
-                treeProps.SetBuffer("_Trees", trees.Broadleaf);
-                Graphics.RenderMeshIndirect(new RenderParams(broadleafMat) { matProps = treeProps, worldBounds = wb, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, broadleafMesh, trees.BroadleafArgs);
-                treePropsC.SetBuffer("_Trees", trees.Conifer);
-                Graphics.RenderMeshIndirect(new RenderParams(coniferMat) { matProps = treePropsC, worldBounds = wb, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, coniferMesh, trees.ConiferArgs);
-                calls += 2;
-                if (minStep <= 2)
+                DrawTrees(broadleafMat, treeProps, trees.BroadleafNear, broadleafMesh, trees.BroadleafNearArgs, wb);
+                DrawTrees(broadleafMat, treePropsF, trees.BroadleafFar, broadleafFarMesh, trees.BroadleafFarArgs, wb);
+                DrawTrees(coniferMat, treePropsC, trees.ConiferNear, coniferMesh, trees.ConiferNearArgs, wb);
+                DrawTrees(coniferMat, treePropsCF, trees.ConiferFar, coniferFarMesh, trees.ConiferFarArgs, wb);
+                calls += 4;
+                if (rocks)
                 {
-                    treePropsB.SetBuffer("_Trees", trees.Boulders);
-                    Graphics.RenderMeshIndirect(new RenderParams(boulderMat) { matProps = treePropsB, worldBounds = wb, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, boulderMesh, trees.BoulderArgs);
+                    DrawTrees(boulderMat, treePropsB, trees.BouldersSeen, boulderMesh, trees.BouldersSeenArgs, wb);
                     calls++;
                 }
             }
@@ -251,11 +270,17 @@ namespace Terrarium
             Graphics.RenderMesh(new RenderParams(skirtWater) { worldBounds = sb, shadowCastingMode = ShadowCastingMode.Off }, skirtMesh, 0, Matrix4x4.identity);
 
             DrawRain(cam);
-            if (drawClouds) DrawClouds();
+            if (drawClouds) DrawClouds(cam);
+        }
+
+        static void DrawTrees(Material mat, MaterialPropertyBlock props, GraphicsBuffer list, Mesh mesh, GraphicsBuffer args, Bounds wb)
+        {
+            props.SetBuffer("_Trees", list);
+            Graphics.RenderMeshIndirect(new RenderParams(mat) { matProps = props, worldBounds = wb, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, mesh, args);
         }
 
         // Clouds live in a box over the whole map, from just above the sea to the top of the tallest towers.
-        void DrawClouds()
+        void DrawClouds(Camera cam)
         {
             int N = sim.N; float VEX = TerrariumSim.VEX;
             float y0 = (sim.seaLevel + 250) * VEX, y1 = (sim.seaLevel + Mathf.Max(4200, sim.Relief + 3000)) * VEX;
@@ -263,7 +288,29 @@ namespace Terrarium
             cloudMat.SetVector("_BoxMin", min); cloudMat.SetVector("_BoxMax", max);
             cloudMat.SetFloat("_Steps", cloudSteps); cloudMat.SetFloat("_Extinct", cloudExtinction);
             var mtx = Matrix4x4.TRS((min + max) * .5f, Quaternion.identity, max - min);
-            Graphics.RenderMesh(new RenderParams(cloudMat) { worldBounds = new Bounds((min + max) * .5f, max - min), shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, cubeMesh, 0, mtx);
+            if (!halfResClouds || cloudCmd == null)
+            {
+                Graphics.RenderMesh(new RenderParams(cloudMat) { worldBounds = new Bounds((min + max) * .5f, max - min), shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, cubeMesh, 0, mtx);
+                return;
+            }
+            int w = Mathf.Max(1, cam.pixelWidth / 2), h = Mathf.Max(1, cam.pixelHeight / 2);
+            if (cloudRT == null || cloudRT.width != w || cloudRT.height != h)
+            {
+                if (cloudRT) { cloudRT.Release(); Destroy(cloudRT); }
+                cloudRT = new RenderTexture(w, h, 0, RenderTextureFormat.ARGBHalf) { name = "Terrarium clouds", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+                cloudRT.Create();
+                cloudComposite.SetTexture("_CloudRT", cloudRT);
+            }
+            // march the clouds into the small target with this frame's camera, then lay them over the frame
+            cloudCmd.Clear();
+            cloudCmd.SetRenderTarget(cloudRT);
+            cloudCmd.ClearRenderTarget(false, true, Color.clear);
+            cloudCmd.SetViewProjectionMatrices(cam.worldToCameraMatrix, GL.GetGPUProjectionMatrix(cam.projectionMatrix, true));
+            cloudCmd.SetGlobalVector("_WorldSpaceCameraPos", cam.transform.position);
+            cloudCmd.SetGlobalVector("unity_OrthoParams", new Vector4(cam.orthographicSize * cam.aspect, cam.orthographicSize, 0, cam.orthographic ? 1 : 0));
+            cloudCmd.DrawMesh(cubeMesh, mtx, cloudMat, 0, 0);
+            Graphics.ExecuteCommandBuffer(cloudCmd);
+            Graphics.RenderPrimitives(new RenderParams(cloudComposite) { worldBounds = new Bounds(Vector3.zero, Vector3.one * 1e6f), shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, MeshTopology.Triangles, 3);
         }
 
         void DrawRain(Camera cam)
