@@ -105,7 +105,7 @@ namespace Terrarium
             // ---- status bar
             var cl = sim.Climate;
             string status = $"Year {cl.Year}   {cl.SeasonName}   {Mathf.RoundToInt(cl.temp)}°C   {cl.WeatherName}   " +
-                            (sim.paused ? "Paused" : $"{sim.stepsPerFrame}x") + $"   {Mathf.RoundToInt(fps)} fps";
+                            (sim.paused ? "Paused" : sim.StepsThisFrame < sim.stepsPerFrame ? $"{sim.StepsThisFrame}x (of {sim.stepsPerFrame})" : $"{sim.stepsPerFrame}x") + $"   {Mathf.RoundToInt(fps)} fps";
             hud = new Rect(W / 2 - 260, 10, 520, 34);
             GUI.Box(hud, GUIContent.none, box);
             GUI.Label(new Rect(hud.x + 14, hud.y + 7, hud.width - 28, 22), status, label);

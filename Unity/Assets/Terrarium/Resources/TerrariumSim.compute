@@ -9,6 +9,7 @@
 #pragma kernel Brush
 #pragma kernel Derive
 #pragma kernel Eco
+#pragma kernel Heights
 
 int N;
 float uT, uSea, uTide, uWave, uDt, uTemp, uPrecip, uEvap, uKc, uEro, uGrow, uK, uLapse;
@@ -20,7 +21,9 @@ int uMode, uMat;
 int uEcoStep;
 
 Texture2D<float4> L1, L2, W, S, F;
+Texture2D<float2> Hs;          // terrain height, water surface (refreshed after every step)
 RWTexture2D<float4> RWF, oL1, oL2, oW, oS, oD, oE;
+RWTexture2D<float2> oHs;
 
 bool inside(int2 p) { return p.x >= 0 && p.y >= 0 && p.x < N && p.y < N; }
 int2 cl(int2 p) { return clamp(p, int2(0, 0), int2(N - 1, N - 1)); }
@@ -46,7 +49,7 @@ float oceanBand(int2 p)
 float fl(float f, float hc, float tc, int2 q, float em, int2 p)
 {
     float hn = 0;
-    if (inside(q)) hn = terr(q) + W[q].x;
+    if (inside(q)) hn = Hs[q].y;
     else if (em < 0.5) return 0;
     else if (em < 1.5) hn = tc;
     else hn = max(oceanLevel(p), tc);
@@ -58,7 +61,7 @@ void Flux(uint3 id : SV_DispatchThreadID)
 {
     int2 p = int2(id.xy);
     if (!inside(p)) return;
-    float tc = terr(p); float d = W[p].x; float hc = tc + d;
+    float2 hp = Hs[p]; float tc = hp.x; float d = W[p].x; float hc = tc + d;
     float4 f = RWF[p];
     f *= saturate(1 - uDt * (0.03 + 0.3 / (d * 4 + 0.25) + 1.2 * S[p].w));
     float4 nf = float4(fl(f.x, hc, tc, p + int2(-1, 0), uEdge.w, p), fl(f.y, hc, tc, p + int2(1, 0), uEdge.y, p),
@@ -116,7 +119,8 @@ void Water(uint3 id : SV_DispatchThreadID)
             dn -= rm;
         }
     }
-    float tl = tLocal(terr(p));
+    float tp = Hs[p].x;
+    float tl = tLocal(tp);
     dn += meltOf(L2[p].w, tl) + (tl > 0 ? uPrecip * uDt : 0);
     dn = max(0, dn - uEvap * uDt);
     // infiltration: loose sand and gravel soak up rain, clay barely, bare rock and frozen ground not at all
@@ -127,7 +131,7 @@ void Water(uint3 id : SV_DispatchThreadID)
         dn = max(0, dn - inf * uDt * smoothstep(0.6, 0.05, dn));
     }
     float b = oceanBand(p);
-    if (b > 0) { float td = max(0, oceanLevel(p) - terr(p)); dn = lerp(dn, td, b); sed *= 1 - b * 0.25; }
+    if (b > 0) { float td = max(0, oceanLevel(p) - tp); dn = lerp(dn, td, b); sed *= 1 - b * 0.25; }
     float rise = (dn - d) / uDt;
     foam += uDt * (0.2 * max(0, sp - 2.6) + 1.2 * max(0, rise - 0.5) * step(dn, 1.5) * step(0.05, dn));
     if (dn < 0.004) foam *= 0.85;
@@ -160,7 +164,7 @@ void Erode(uint3 id : SV_DispatchThreadID)
     float h0 = a.x + a.y + a.z + a.w + b.x;
     float sc[3] = { Sv.x, Sv.y, Sv.z };
     float veg = b.y, wet = b.z, d = w.x, sp = length(w.yz);
-    float hl = terr(cl(p + int2(-1, 0))), hr = terr(cl(p + int2(1, 0))), hu = terr(cl(p + int2(0, -1))), hd = terr(cl(p + int2(0, 1)));
+    float hl = Hs[cl(p + int2(-1, 0))].x, hr = Hs[cl(p + int2(1, 0))].x, hu = Hs[cl(p + int2(0, -1))].x, hd = Hs[cl(p + int2(0, 1))].x;
     float sl = min(length(float2(hr - hl, hd - hu)) * 0.5, 2);
     float df = smoothstep(0, 0.07, d) * min(d, 1.2);
     int ti = 0;
@@ -322,4 +326,14 @@ void Eco(uint3 id : SV_DispatchThreadID)
     int ti = 0; if (b.x > 0.01) ti = 4; else if (a.w > 0.01) ti = 3; else if (a.z > 0.01) ti = 2; else if (a.y > 0.01) ti = 1;
     float d = ds / cnt;
     oE[g] = float4(hs / cnt, d, d > 0.05 ? ts / cnt : vs / cnt, ti + min(0.99, cover));
+}
+
+// ---------------------------------------------------------------- cached heights for the next step
+[numthreads(8, 8, 1)]
+void Heights(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy);
+    if (!inside(p)) return;
+    float h = terr(p);
+    oHs[p] = float2(h, h + W[p].x);
 }

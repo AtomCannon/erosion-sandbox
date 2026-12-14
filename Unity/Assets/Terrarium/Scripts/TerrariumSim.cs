@@ -44,13 +44,16 @@ namespace Terrarium
         public float[] Eco { get; private set; }     // height, water, veg or turbidity, material + cover
         public int EcoVersion { get; private set; }
         public event Action Generated;
+        /// <summary>Steps actually run this frame (the frame budget may lower the requested speed).</summary>
+        public int StepsThisFrame { get; private set; }
+        float budget = 6;
 
         ComputeShader cs;
-        int kFlux, kWater, kErode, kThermal, kBrush, kDerive, kEco;
+        int kFlux, kWater, kErode, kThermal, kBrush, kDerive, kEco, kHeights;
         PingPong L1, L2, W, S;
-        RenderTexture F, D, E;
+        RenderTexture F, D, E, Hs;
         readonly Vector4[] springs = new Vector4[8];
-        float ecoTimer; bool ecoPending;
+        float ecoTimer; bool ecoPending; int stepCount;
 
         sealed class PingPong
         {
@@ -71,7 +74,7 @@ namespace Terrarium
                 enabled = false; return;
             }
             kFlux = cs.FindKernel("Flux"); kWater = cs.FindKernel("Water"); kErode = cs.FindKernel("Erode");
-            kThermal = cs.FindKernel("Thermal"); kBrush = cs.FindKernel("Brush"); kDerive = cs.FindKernel("Derive"); kEco = cs.FindKernel("Eco");
+            kThermal = cs.FindKernel("Thermal"); kBrush = cs.FindKernel("Brush"); kDerive = cs.FindKernel("Derive"); kEco = cs.FindKernel("Eco"); kHeights = cs.FindKernel("Heights");
             if (seed == 0) seed = UnityEngine.Random.Range(1, 999999);
             if (started) Generate();
         }
@@ -84,8 +87,8 @@ namespace Terrarium
         void ReleaseAll()
         {
             L1?.Release(); L2?.Release(); W?.Release(); S?.Release();
-            if (F) F.Release(); if (D) D.Release(); if (E) E.Release();
-            L1 = L2 = W = S = null; F = D = E = null;
+            if (F) F.Release(); if (D) D.Release(); if (E) E.Release(); if (Hs) Hs.Release();
+            L1 = L2 = W = S = null; F = D = E = Hs = null;
         }
 
         static RenderTexture MakeRT(int n, GraphicsFormat fmt, FilterMode filter = FilterMode.Point)
@@ -121,6 +124,7 @@ namespace Terrarium
             N = size;
             L1 = MakePP(N); L2 = MakePP(N); W = MakePP(N); S = MakePP(N);
             F = MakeRT(N, GraphicsFormat.R32G32B32A32_SFloat);
+            Hs = MakeRT(N, GraphicsFormat.R32G32_SFloat);
             D = MakeRT(N, GraphicsFormat.R16G16B16A16_SFloat, FilterMode.Bilinear);
             int ecoStep = Mathf.Max(2, N / 256); EcoSize = N / ecoStep;
             E = MakeRT(EcoSize, GraphicsFormat.R32G32B32A32_SFloat);
@@ -131,6 +135,7 @@ namespace Terrarium
             SimTime = 0; Eco = null; EcoVersion = 0; ecoPending = false; ecoTimer = 0;
             Climate.Reset();
             SetUniforms();
+            Heights();
             Derive();
             RequestEco();
             PublishGlobals();
@@ -142,10 +147,16 @@ namespace Terrarium
         {
             if (L1 == null) return;
             float frameDt = Mathf.Min(Time.deltaTime, 0.1f);
+            // Frame budget: never let the simulation drag the frame rate below about 30 fps.
+            float raw = Time.unscaledDeltaTime;
+            if (raw > 1f / 28f) budget = Mathf.Max(1, budget * .85f);
+            else if (raw < 1f / 45f) budget = Mathf.Min(stepsPerFrame, budget + .25f);
+            budget = Mathf.Min(budget, stepsPerFrame);
+            StepsThisFrame = paused ? 0 : Mathf.Max(1, Mathf.FloorToInt(budget));
             if (!paused)
             {
-                Climate.Step(DT * stepsPerFrame, SimTime);
-                for (int i = 0; i < stepsPerFrame; i++) Step();
+                Climate.Step(DT * StepsThisFrame, SimTime);
+                for (int i = 0; i < StepsThisFrame; i++) Step();
                 Derive();
             }
             Climate.Animate(frameDt);
@@ -182,6 +193,13 @@ namespace Terrarium
             if (l2) cs.SetTexture(k, "L2", L2.Cur);
             if (w) cs.SetTexture(k, "W", W.Cur);
             if (s) cs.SetTexture(k, "S", S.Cur);
+            cs.SetTexture(k, "Hs", Hs);
+        }
+
+        void Heights()
+        {
+            Bind(kHeights); cs.SetTexture(kHeights, "oHs", Hs);
+            cs.Dispatch(kHeights, Groups, Groups, 1);
         }
 
         /// <summary>Advance the physical world by one fixed step.</summary>
@@ -204,12 +222,17 @@ namespace Terrarium
             cs.SetFloat("uKc", .022f); cs.SetFloat("uEro", erosion); cs.SetFloat("uGrow", growth * Climate.grow);
             cs.Dispatch(kErode, g, g, 1);
             L1.Swap(); L2.Swap(); S.Swap();
-            // 4. slumping of steep slopes
-            Bind(kThermal);
-            cs.SetTexture(kThermal, "oL1", L1.Next); cs.SetTexture(kThermal, "oL2", L2.Next);
-            cs.SetFloat("uK", .5f);
-            cs.Dispatch(kThermal, g, g, 1);
-            L1.Swap(); L2.Swap();
+            // 4. slumping of steep slopes (slow process: every other step, twice as strong)
+            if ((stepCount++ & 1) == 0)
+            {
+                Bind(kThermal);
+                cs.SetTexture(kThermal, "oL1", L1.Next); cs.SetTexture(kThermal, "oL2", L2.Next);
+                cs.SetFloat("uK", .85f);
+                cs.Dispatch(kThermal, g, g, 1);
+                L1.Swap(); L2.Swap();
+            }
+            // 5. cache terrain and water-surface heights for the next step's neighbour reads
+            Heights();
             SimTime += DT;
         }
 
@@ -230,6 +253,7 @@ namespace Terrarium
             cs.SetInt("uMode", mode); cs.SetInt("uMat", material);
             cs.Dispatch(kBrush, Groups, Groups, 1);
             L1.Swap(); L2.Swap(); W.Swap();
+            Heights();
             Derive();
         }
 
