@@ -171,7 +171,7 @@ namespace Terrarium
                 Structures.Flush();
                 Ready = true; lastT = sim.SimTime;
                 History = new History();
-                Snapshot();
+                Snapshot(true);
                 return;
             }
             Land.Refresh(false);
@@ -187,7 +187,7 @@ namespace Terrarium
                 if (wildlife) Wild.Day(phase, Society, Chronicle);
                 if (people) Society.Day(day, phase);
                 if (day % 15 == 0) Record(phase);
-                if (day % 365 == 0) Snapshot();
+                if (day % 365 == 240) Snapshot();   // late summer, so the land shows rather than snow
                 Structures.DecayWear(day);
                 if (day % 10 == 0) AskPlan();
             }
@@ -363,7 +363,8 @@ namespace Terrarium
             {
                 int villages = 0; float ha = 0;
                 foreach (var b in Society.AllBands) if (b.settled) { villages++; foreach (var f in b.fields) ha += f.Ha; }
-                parts.Add($"{Society.Population} people: {Society.BandCount - villages} bands, {villages} villages" + (villages > 0 ? $", {ha:0} ha of fields" : ""));
+                int camps = Society.BandCount - villages;
+                parts.Add($"{Society.Population} people in {Society.tribes.Count} civilizations: {villages} villages" + (camps > 0 ? $", {camps} camps" : "") + (villages > 0 ? $", {ha * 2.471f:0} acres of fields" : ""));
             }
             if (wildlife) parts.Add($"{Wild.Count(Species.Deer)} deer, {Wild.Count(Species.Ibex)} ibex, {Wild.Count(Species.Wolf)} wolves");
             return string.Join("  ·  ", parts);

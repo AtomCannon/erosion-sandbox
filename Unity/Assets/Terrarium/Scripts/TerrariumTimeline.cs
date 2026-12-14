@@ -51,7 +51,7 @@ namespace Terrarium
             float fi = GUILayout.HorizontalSlider(idx, 0, Mathf.Max(1, count - 1));
             GUILayout.EndVertical();
             if (Mathf.RoundToInt(fi) != idx) { idx = Mathf.RoundToInt(fi); timelinePlay = false; }
-            GUILayout.Label($"Year {hist.years[idx].year}", value, GUILayout.Width(80));
+            GUILayout.Label(YearName(hist.years[idx].year), value, GUILayout.Width(80));
             GUILayout.EndHorizontal();
             if (timelinePlay && Event.current.type == EventType.Repaint)
             {
@@ -62,7 +62,7 @@ namespace Terrarium
             snap = hist.years[idx];
 
             GUILayout.BeginHorizontal();
-            string[] modes = { "Land", "Elevation", "Change since year " + hist.years[0].year };
+            string[] modes = { "Land", "Elevation", "Change since " + YearName(hist.years[0].year).ToLowerInvariant() };
             for (int i = 0; i < 3; i++) if (GUILayout.Toggle(timelineMode == i, modes[i], "Button")) timelineMode = i;
             GUILayout.Space(12);
             timelineCivs = GUILayout.Toggle(timelineCivs, "Civilizations", "Button");
@@ -83,7 +83,7 @@ namespace Terrarium
             if (timelineCivs) TimelinePlaces(snap, mr);
             GUILayout.Space(14);
             GUILayout.BeginVertical();
-            GUILayout.Label($"YEAR {snap.year}", head);
+            GUILayout.Label(YearName(snap.year).ToUpperInvariant(), head);
             int ppl = 0, vill = 0; foreach (var c in snap.civs) ppl += c.people; foreach (var p in snap.places) if (p.village) vill++;
             GUILayout.Label($"{ppl} people in {Plural(snap.places.Count, "settlement", "settlements")} ({vill} villages)", wrapSmall);
             if (idx > 0)
@@ -93,7 +93,7 @@ namespace Terrarium
                 if (first.height.Length == n)
                     for (int i = 0; i < n; i++) { float d = snap.Height(i) - first.Height(i); if (d < -.05f) cut -= d; else if (d > .05f) fill += d; }
                 float cellArea = Mathf.Pow(sim.N * TerrariumSim.CellSize / snap.G, 2);
-                GUILayout.Label($"Since year {first.year}: {cut * cellArea / 1e6f:0.0} million m³ of ground worn away, {fill * cellArea / 1e6f:0.0} million laid down.", wrapSmall);
+                GUILayout.Label($"Since {YearName(first.year).ToLowerInvariant()}: {cut * cellArea / 1e6f:0.0} million m³ of ground worn away, {fill * cellArea / 1e6f:0.0} million of sediment and ice laid down.", wrapSmall);
             }
             GUILayout.Label("CIVILIZATIONS", head);
             var civs = new List<SnapCiv>(snap.civs); civs.Sort((a, b) => b.people.CompareTo(a.people));
@@ -114,6 +114,8 @@ namespace Terrarium
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
         }
+
+        static string YearName(int y) => y <= 0 ? "The start" : $"Year {y}";
 
         void TimelinePlaces(YearSnapshot s, Rect mr)
         {
@@ -189,7 +191,7 @@ namespace Terrarium
                         c = Color.Lerp(c, new Color(.60f, .60f, .60f), Mathf.SmoothStep(.6f, 1, t));
                         c = Color.Lerp(c, new Color(.22f, .38f, .20f), s.trees[i] / 255f * .85f);
                         c *= shade;
-                        c = Color.Lerp(c, new Color(.95f, .96f, .98f), s.snow[i] / 255f * .9f);
+                        c = Color.Lerp(c, new Color(.95f, .96f, .98f), Mathf.SmoothStep(.3f, 1, s.snow[i] / 255f) * .7f);
                         if (wet > .25f) c = Color.Lerp(new Color(.35f, .62f, .70f), new Color(.10f, .30f, .45f), Mathf.Clamp01(wet / 8));
                     }
                     if (timelineCivs && s.owner != null && s.owner.Length == n && s.owner[i] > 0 && civCol.TryGetValue(s.owner[i], out var oc))

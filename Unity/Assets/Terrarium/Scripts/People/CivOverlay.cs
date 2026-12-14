@@ -37,12 +37,10 @@ namespace Terrarium
         void OnEnable()
         {
             life = GetComponent<PeopleWorld>(); sim = GetComponent<TerrariumSim>();
-            RenderPipelineManager.endCameraRendering += OnEndCamera;
         }
 
         void OnDisable()
         {
-            RenderPipelineManager.endCameraRendering -= OnEndCamera;
             Shader.SetGlobalFloat("_TCivView", 0);
             if (colTex) Destroy(colTex); if (fieldTex) Destroy(fieldTex); if (lineMat) Destroy(lineMat); if (white) Destroy(white);
         }
@@ -117,9 +115,10 @@ namespace Terrarium
 
         float PxScale => Mathf.Max(1f, UnityEngine.Screen.height / 1080f);
 
-        void OnEndCamera(ScriptableRenderContext ctx, Camera cam)
+        // drawn from OnGUI (on repaint), behind the interface's panels rather than over them
+        void DrawLines(Camera cam)
         {
-            if (!visible || !life || !life.Ready || cam != Camera.main) return;
+            if (!visible || !life || !life.Ready || !cam) return;
             var soc = life.Society; if (soc == null) return;
             if (!lineMat) lineMat = new Material(Resources.Load<Shader>("TerrariumOverlay")) { hideFlags = HideFlags.DontSave };
             float px = PxScale;
@@ -356,7 +355,9 @@ namespace Terrarium
 
         void OnGUI()
         {
+            GUI.depth = 5;   // under the main interface (which keeps the default depth 0)
             if (!visible || !life || !life.Ready) return;
+            if (Event.current.type == EventType.Repaint) DrawLines(Camera.main);
             var soc = life.Society; var cam = Camera.main; if (soc == null || !cam) return;
             Styles();
             float s = PxScale;

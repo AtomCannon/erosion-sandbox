@@ -91,10 +91,10 @@ namespace Terrarium
             waiting = false; Ready = true; lastT = sim.SimTime;
         }
 
-        void Snapshot()
+        void Snapshot(bool start = false)
         {
             if (Land == null || Land.version < 0) return;
-            History.Take(day / 365 + 1, Land, people ? Society : null);
+            History.Take(start ? 0 : day / 365 + 1, Land, people ? Society : null);   // year 0 is the world as it began
         }
     }
 }

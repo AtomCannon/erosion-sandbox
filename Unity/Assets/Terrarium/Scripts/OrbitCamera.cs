@@ -16,7 +16,7 @@ namespace Terrarium
         public bool orthographic = true;
         [HideInInspector] public bool blockMouse;   // set by the UI while the pointer is over a panel
         [HideInInspector] public bool topDown;      // the strategic map: straight down, flat, like a chart on a table
-        bool wasTopDown; float pitchBefore, pitchGoal = -1; bool orthoBefore;
+        bool wasTopDown; float pitchBefore, pitchGoal = -1, yawBefore, yawGoal = -999; bool orthoBefore;
 
         Camera cam;
         Vector2 lastMouse;
@@ -61,14 +61,19 @@ namespace Terrarium
             }
             if (topDown != wasTopDown)
             {
-                if (topDown) { pitchBefore = pitch; orthoBefore = orthographic; orthographic = true; pitchGoal = 90f; }
-                else { orthographic = orthoBefore; pitchGoal = pitchBefore; }
+                if (topDown) { pitchBefore = pitch; yawBefore = yaw; orthoBefore = orthographic; orthographic = true; pitchGoal = 90f; yawGoal = Mathf.Round(yaw / 90f) * 90f; }   // square to the map's edges
+                else { orthographic = orthoBefore; pitchGoal = pitchBefore; yawGoal = yawBefore; }
                 wasTopDown = topDown;
             }
             if (pitchGoal >= 0)
             {
                 pitch = Mathf.MoveTowards(pitch, pitchGoal, dt * 120f);
                 if (Mathf.Abs(pitch - pitchGoal) < .01f) pitchGoal = -1;
+            }
+            if (yawGoal > -900)
+            {
+                yaw = Mathf.MoveTowardsAngle(yaw, yawGoal, dt * 120f);
+                if (Mathf.Abs(Mathf.DeltaAngle(yaw, yawGoal)) < .01f) { yaw = yawGoal; yawGoal = -999; }
             }
             float N = sim ? sim.N : 512;
             if (m != null)

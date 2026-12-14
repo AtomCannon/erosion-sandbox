@@ -155,7 +155,11 @@ namespace Terrarium
                     foreach (var f in Fields(t)) Value(f.GetValue(v), f.FieldType);
                     return;
                 }
-                if (t.IsPointer || typeof(IntPtr) == t || t.Namespace != null && t.Namespace.StartsWith("UnityEngine") || typeof(IDisposable).IsAssignableFrom(t) && !IsCollection(t))
+                // Unity's own classes (meshes, materials, buffers) are rebuilt, not saved; arrays of its plain
+                // structs (Vector4[], Color[]) are ordinary data and are saved
+                var nsT = t.IsArray ? t.GetElementType() : t;
+                bool unityClass = nsT.Namespace != null && nsT.Namespace.StartsWith("UnityEngine") && !(t.IsArray && nsT.IsValueType);
+                if (t.IsPointer || typeof(IntPtr) == t || unityClass || typeof(IDisposable).IsAssignableFrom(t) && !IsCollection(t))
                 { w.Write((byte)Tag.Null); return; }
                 // a reference: its body comes later
                 w.Write((byte)Tag.Ref);

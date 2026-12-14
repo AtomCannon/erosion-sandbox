@@ -317,7 +317,7 @@ namespace Terrarium
         // ---------------------------------------------------------------- the bottom bar
         void Bar(float W, float H)
         {
-            float bw = 640;
+            float bw = 720;
             bar = new Rect(W / 2 - bw / 2, H - BarH - 14, bw, BarH);
             GUI.Box(bar, GUIContent.none, box);
             GUILayout.BeginArea(new Rect(bar.x + 14, bar.y + 13, bar.width - 28, 36));
