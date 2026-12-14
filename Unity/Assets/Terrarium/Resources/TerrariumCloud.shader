@@ -62,12 +62,13 @@ Shader "Terrarium/Clouds"
                 // each column is as tall as the cloud is thick there, so thin edges stay low and
                 // the middle of a cloud domes up; strong updrafts build towers
                 float tower = saturate((a.w - 1.5) * 0.7);
-                float thick = (250 + 650 * cov + 2200 * tower) * (0.55 + 0.6 * n);
+                float thick = (250 + 650 * cov + 1700 * tower) * (0.55 + 0.6 * n);
                 float hf = (ym - base) / thick;
                 if (hf > 1) return 0;
-                float shape = n * 0.72 + n2 * 0.28 - (1 - cov) * 0.85 - hf * hf * 0.45;
+                // columns narrow with height (rounded domes and cauliflower towers rather than straight walls)
+                float shape = n * 0.72 + n2 * 0.28 - (1 - cov) * 0.85 - hf * (0.3 + 0.25 * tower) - hf * hf * 0.3;
                 dark = saturate(cloud * 0.3 - 0.15) + 0.25 * tower;
-                return saturate(shape * 3.5) * smoothstep(0, 0.06, hf);
+                return saturate(shape * 3.5) * smoothstep(0, 0.06, hf) * smoothstep(1, 0.8, hf);
             }
 
             float4 frag(v2f i) : SV_Target
