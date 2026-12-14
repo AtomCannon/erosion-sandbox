@@ -17,6 +17,7 @@ namespace Terrarium
         public Household home; public Person partner, mother;
         public float lastBirth = -99;      // in years of the simulation
         public Work work; public Vector2 pos, site; public Herd quarry;
+        public Journey trip;               // away from home: trading, carrying, raiding
         public Vector2 jitter;             // where around the camp this person sits
         public bool alive = true;
         public bool Child => age < 14;
@@ -55,6 +56,7 @@ namespace Terrarium
 
     public sealed class Tribe
     {
+        public int id;                     // stable index, for relations and the territory map
         public string name; public Color color; public string era = "Foragers";
         public bool farming;               // knows how to sow and keep fields
         public int lastBegged = -999;      // day the tribe last went to strangers for food
@@ -98,12 +100,12 @@ namespace Terrarium
 
         public void Found(int tribeCount, int farmingTribes = 0)
         {
-            tribes.Clear(); births = deaths = starved = 0;
+            tribes.Clear(); births = deaths = starved = 0; relations.Clear(); journeys.Clear();
             int G = land.G;
             var taken = new List<Vector2>();
             for (int t = 0; t < tribeCount; t++)
             {
-                var tr = new Tribe { name = Names.Tribe(rng), color = Palette[t % Palette.Length] };
+                var tr = new Tribe { id = t, name = Names.Tribe(rng), color = Palette[t % Palette.Length] };
                 // farming peoples alternate with foragers, so the two meet
                 if (farmingTribes > 0 && st != null && (t % 2 == 1 ? t / 2 < farmingTribes : (t / 2) + tribeCount / 2 < farmingTribes)) { tr.farming = true; tr.era = "Early farmers"; }
                 for (int k = 0; k < 7; k++) tr.traits[k] = Mathf.Clamp01(.5f + (R() - .5f) * .8f);
@@ -209,7 +211,7 @@ namespace Terrarium
             {
                 if (b == self) continue;
                 float d = Vector2.Distance(b.camp, land.Center(i)) * 6f / 1000f;
-                if (d < 3) s -= (3 - d) * (b.tribe == t ? 1.2f : 2.5f);
+                if (d < 3) s -= (3 - d) * (b.tribe == t ? 1.2f : relations.Count > 0 && Rel(t, b.tribe).war ? 6f : 2.5f);
             }
             return s;
         }
@@ -235,6 +237,8 @@ namespace Terrarium
         {
             float yrs = Years;
             bool winter = phase > .75f || phase < .03f;
+            today = day; Now = day;
+            Journeys();
             foreach (var t in tribes.ToArray())
             {
                 foreach (var b in t.bands.ToArray()) BandDay(t, b, day, phase, winter, yrs);
@@ -243,6 +247,8 @@ namespace Terrarium
                 if (t.bands.Count == 0) { tribes.Remove(t); chronicle?.Invoke($"The {t.name} are no more"); }
             }
             if (day % 30 == 0) Marriages();
+            if (day % 10 == 5) Diplomacy(day);
+            if (day % 5 == 0) Territory();
             if (day % 365 == 180) SpreadFarming(day);
         }
 
@@ -265,7 +271,10 @@ namespace Terrarium
                 }
                 if (rich == null) continue;
                 float give = Mathf.Min(spare * .5f, need * 20);
-                rich.food -= give; poor.food += give * .9f;           // a little is eaten on the way
+                rich.food -= give;
+                var to = poor;
+                bool sent = !rich.moving && Send(JourneyKind.Kin, rich, poor, rich.camp, poor.camp, 2 + (int)(R() * 3), true, () => to.food += give * .9f) != null;   // a little is eaten on the way
+                if (!sent) poor.food += give * .9f;
                 if (R() < .25f) chronicle?.Invoke($"The {rich.name} carried food to their hungry kin, the {poor.name}");
             }
         }
@@ -294,10 +303,18 @@ namespace Terrarium
                 if (host == null) continue;
                 t.lastBegged = day;
                 float hn = 0; foreach (var p in host.People()) hn += p.Need;
-                if (R() > .85f - .6f * host.tribe.T(Trait.Aggression)) { chronicle?.Invoke($"The {host.name} turned away the starving {poor.name}"); return; }
-                float give = Mathf.Min((host.food - hn * 300) * .3f, need * 60);
-                host.food -= give; poor.food += give;
-                chronicle?.Invoke($"The {host.name} gave grain to the starving {poor.name}");
+                var r = Rel(t, host.tribe);
+                if (!r.met) { r.met = true; r.metDay = day; r.standing = 0; }
+                var h2 = host; var pb = poor;
+                float refuse = .85f - .6f * host.tribe.T(Trait.Aggression) + .4f * r.standing - (r.war ? 2 : 0);
+                Send(JourneyKind.Begging, poor, host, poor.camp, host.camp, 2, true, () =>
+                {
+                    if (R() > refuse) { r.standing = Mathf.Max(-1, r.standing - .15f); Note(r, $"The {h2.name} turned away the starving {pb.name}"); return; }
+                    float give = Mathf.Max(0, Mathf.Min((h2.food - hn * 300) * .3f, need * 60));
+                    h2.food -= give; pb.food += give;
+                    r.standing = Mathf.Min(1, r.standing + .2f);
+                    Note(r, $"The {h2.name} gave grain to the starving {pb.name}");
+                });
                 return;
             }
         }
@@ -341,7 +358,7 @@ namespace Terrarium
 
             // --- work: everyone able picks what should bring in the most today
             var workers = new List<Person>();
-            foreach (var p in b.People()) { p.work = Work.Camp; p.quarry = null; if (p.Worker && p.age >= 9) workers.Add(p); }
+            foreach (var p in b.People()) { if (p.trip != null) { p.work = Work.Travel; continue; } p.work = Work.Camp; p.quarry = null; if (p.Worker && p.age >= 9) workers.Add(p); }
             if (b.settled && st != null) VillageDay(t, b, workers, day, phase);
             int rg = BlocksFor(2200), rf = BlocksFor(2800);
             // a forager works a patch of several hectares in a day, and a fisher a reach of river or shore
@@ -461,7 +478,8 @@ namespace Terrarium
         {
             b.moving = true; b.moveDay = day; b.from = b.camp;
             b.nextCamp = land.Center(to) + new Vector2(R() - .5f, R() - .5f) * land.Cells * .5f;
-            foreach (var p in b.People()) p.work = Work.Travel;
+            foreach (var p in b.People()) if (p.trip == null) p.work = Work.Travel;
+            Send(JourneyKind.Move, b, b, b.from, b.nextCamp, 0, false, null);
         }
 
         void Explore(Tribe t, Band b, int here)
@@ -575,12 +593,19 @@ namespace Terrarium
         /// <summary>Move people through the day: out to work in the morning, back at dusk, around the fire at night.</summary>
         public void Animate(float dayFrac, float dts, float day)
         {
+            Now = today + dayFrac;
             foreach (var b in AllBands)
             {
                 foreach (var p in b.People())
                 {
                     Vector2 home = p.home?.house != null && p.home.house.built ? p.home.house.pos + p.jitter * .35f : b.camp + p.jitter, want = home;
-                    if (b.moving)
+                    if (p.trip != null)
+                    {
+                        // on the road: walking in a loose file along the route
+                        var j = p.trip; float s = Mathf.SmoothStep(0, 1, j.Along(Now));
+                        want = Vector2.Lerp(j.a, j.b, s) + p.jitter * .5f;
+                    }
+                    else if (b.moving)
                     {
                         float k = Mathf.SmoothStep(0, 1, Mathf.Clamp01((dayFrac - .2f) / .6f));
                         want = Vector2.Lerp(b.from, b.nextCamp, k) + p.jitter * 1.5f;

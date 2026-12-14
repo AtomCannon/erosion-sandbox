@@ -13,6 +13,8 @@ Shader "Terrarium/Terrain"
             StructuredBuffer<float4> _TFields;    // per field: cover, stage, furrow direction, growth
             float KindW(float4 s, float k) { return abs(s.x * 255 - k) < 0.5 ? 1 : 0; }
             uint FieldId(float4 s) { return (uint)round(s.y * 255) + 256 * (uint)round(s.z * 255); }
+            Texture2D<float4> _TCivA, _TCivB;     // civilization view: people's colour, war | lead over the runner-up, strength
+            float _TCivView;
 
             struct appdata { float3 pos : POSITION; float2 uv : TEXCOORD0; };
             struct v2f
@@ -180,6 +182,25 @@ Shader "Terrarium/Terrain"
                     float cover = saturate(1 - i.mat.x);
                     col = lerp(gm, lerp(gm, float3(0.9, 0.9, 0.88), 0.55), cover * (ore.x > 0 ? 0.4 : 1));
                     col = lerp(col, float3(0.40, 0.62, 0.80), smoothstep(0.05, 0.6, dw));
+                }
+                if (_TCivView > 0.5)
+                {
+                    // a map of peoples: the land a little faded, each people's ground in its colour, borders drawn
+                    float4 ca = _TCivA.SampleLevel(sampler_linear_clamp, guv, 0), cb = _TCivB.SampleLevel(sampler_linear_clamp, guv, 0);
+                    float lum = dot(col, float3(0.3, 0.59, 0.11));
+                    col = lerp(col, lum.xxx, 0.4);
+                    float edgeF = min(cb.x, cb.y - 0.22);                       // zero on borders between peoples and at the edge of anyone's ground
+                    float inside = smoothstep(0.0, 0.12, edgeF);
+                    float3 tc = ca.rgb / max(max(ca.r, max(ca.g, ca.b)), 0.2) * 0.75;
+                    col = lerp(col, tc, 0.42 * inside);
+                    float w = 0.003 + fwidth(edgeF) * 1.8;                      // a line a pixel or two wide at any zoom
+                    float bline = (1 - smoothstep(w * 0.5, w, abs(edgeF))) * smoothstep(0.08, 0.16, cb.y);
+                    col = lerp(col, lerp(tc, float3(1, 1, 1), 0.45), bline * 0.9);
+                    // ground two warring peoples both claim: red hatching
+                    float hat = frac((xz.x + xz.y) * 0.035);
+                    float hw = fwidth((xz.x + xz.y) * 0.035);
+                    float stripe = smoothstep(0.5 - hw, 0.5 + hw, hat) * (1 - smoothstep(0.68 - hw, 0.68 + hw, hat));
+                    col = lerp(col, float3(0.85, 0.12, 0.08), stripe * saturate(ca.a * 1.5) * 0.5);
                 }
                 float sh = tshade(i.wpos + n * 0.05);
                 float dif = max(dot(n, _TSun), 0);

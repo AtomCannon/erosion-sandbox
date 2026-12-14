@@ -20,6 +20,7 @@ namespace Terrarium
 
         TerrariumSim sim;
         PeopleWorld life;
+        CivOverlay civ;
         Tool tool = Tool.Look;
         float brushSize = 9, strength = .5f, fps = 60;
         int pendingSize; Scenario pendingScenario;
@@ -32,6 +33,8 @@ namespace Terrarium
             sim = GetComponent<TerrariumSim>();
             life = GetComponent<PeopleWorld>();
             if (!life) life = gameObject.AddComponent<PeopleWorld>();
+            civ = GetComponent<CivOverlay>();
+            if (!civ) civ = gameObject.AddComponent<CivOverlay>();
             pendingSize = sim.size; pendingScenario = sim.scenario;
             sim.Generated += () => brushSize = Mathf.Round(9 * Mathf.Sqrt(sim.N / 384f));
         }
@@ -284,15 +287,16 @@ namespace Terrarium
             Section("View");
             GUILayout.BeginHorizontal();
             geologyView = GUILayout.Toggle(geologyView, "Geology (G)", "Button");
-            if (GUILayout.Button("Hide UI (H)")) hidden = true;
+            if (civ) civ.visible = GUILayout.Toggle(civ.visible, "Peoples (C)", "Button");
             GUILayout.EndHorizontal();
+            if (GUILayout.Button("Hide UI (H)")) hidden = true;
             GUILayout.EndScrollView();
             GUILayout.EndArea();
             Inspector(W);
             GUI.skin = oldSkin;
         }
 
-        const float PanelHeight = 940;
+        const float PanelHeight = 972;
         static string Compass(Vector2 d)
         {
             // map +x is east, +z (cells) is south on screen? Use the sun: it is in the south at noon, toward (-x, +z).

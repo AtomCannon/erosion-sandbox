@@ -1,0 +1,369 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
+
+namespace Terrarium
+{
+    /// <summary>
+    /// The civilization view (C): each people's ground tinted in its colour with borders, settlements
+    /// marked by size, the journeys people are on (traders, carriers, settlers, raiders) as moving arcs,
+    /// how every pair of peoples stands (friends, trading, wary, at war), and a card for each people
+    /// with its temperament. Reads the society; changes nothing.
+    /// </summary>
+    [RequireComponent(typeof(PeopleWorld))]
+    public sealed class CivOverlay : MonoBehaviour
+    {
+        public bool visible;
+        bool wasVisible, cloudsBefore = true;
+
+        PeopleWorld life; TerrariumSim sim;
+        Texture2D colTex, fieldTex; int shownVersion = -1;
+        Material lineMat;
+        readonly Vector4[] tribeCols = new Vector4[16];
+        GUIStyle nameTag, tagSmall, cardHead, cardText, box, relWord;
+        Rect panelRect;
+
+        static readonly Color Trade = new Color(1f, .80f, .30f), Kin = new Color(.55f, .92f, .58f), Beg = new Color(.86f, .86f, .72f), War = new Color(1f, .26f, .20f);
+        static readonly Color Ink = new Color(.90f, .93f, .95f), Quiet = new Color(.62f, .68f, .72f);
+
+        void OnEnable()
+        {
+            life = GetComponent<PeopleWorld>(); sim = GetComponent<TerrariumSim>();
+            RenderPipelineManager.endCameraRendering += OnEndCamera;
+        }
+
+        void OnDisable()
+        {
+            RenderPipelineManager.endCameraRendering -= OnEndCamera;
+            Shader.SetGlobalFloat("_TCivView", 0);
+            if (colTex) Destroy(colTex); if (fieldTex) Destroy(fieldTex); if (lineMat) Destroy(lineMat); if (white) Destroy(white);
+        }
+
+        void Update()
+        {
+            var k = Keyboard.current;
+            if (k != null && k.cKey.wasPressedThisFrame) visible = !visible;
+            // a map wants a clear sky: clouds are set aside while the view is open and come back after
+            var view = GetComponent<TerrariumView>();
+            if (view && visible != wasVisible)
+            {
+                if (visible) { cloudsBefore = view.drawClouds; view.drawClouds = false; }
+                else view.drawClouds = cloudsBefore;
+                wasVisible = visible;
+            }
+            bool on = visible && life && life.Ready && life.Society?.terrOwner != null;
+            Shader.SetGlobalFloat("_TCivView", on ? 1 : 0);
+            if (!on) return;
+            var soc = life.Society;
+            if (soc.territoryVersion != shownVersion) Upload(soc);
+        }
+
+        // ---------------------------------------------------------------- the territory map
+        void Upload(Society soc)
+        {
+            shownVersion = soc.territoryVersion;
+            int G = life.Land.G, n = G * G;
+            if (colTex == null || colTex.width != G)
+            {
+                if (colTex) Destroy(colTex); if (fieldTex) Destroy(fieldTex);
+                colTex = new Texture2D(G, G, TextureFormat.RGBA32, false, true) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave };
+                fieldTex = new Texture2D(G, G, TextureFormat.RGBA32, false, true) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave };
+            }
+            var byId = new Color[64]; foreach (var t in soc.tribes) byId[t.id & 63] = t.color;
+            var a = new Color32[n]; var b = new Color32[n];
+            for (int i = 0; i < n; i++)
+            {
+                int o = soc.terrOwner[i];
+                Color c = o > 0 ? byId[(o - 1) & 63] : new Color(0, 0, 0, 0);
+                a[i] = new Color32((byte)(c.r * 255), (byte)(c.g * 255), (byte)(c.b * 255), (byte)(Mathf.Clamp01(soc.terrWar[i]) * 255));
+                b[i] = new Color32((byte)(Mathf.Clamp01(soc.terrMargin[i]) * 255), (byte)(Mathf.Clamp01(soc.terrStrength[i]) * 255), 0, 255);
+            }
+            colTex.SetPixels32(a); colTex.Apply(false);
+            fieldTex.SetPixels32(b); fieldTex.Apply(false);
+            Shader.SetGlobalTexture("_TCivA", colTex);
+            Shader.SetGlobalTexture("_TCivB", fieldTex);
+        }
+
+        // ---------------------------------------------------------------- lines and marks, drawn over the frame
+        Vector3 World(Vector2 cell, float lift = 0)
+        {
+            float h = life.Land.height[life.Land.Index(cell)];
+            float half = sim.N * .5f;
+            return new Vector3(cell.x - half, Mathf.Max(h, sim.seaLevel) * TerrariumSim.VEX + lift, cell.y - half);
+        }
+
+        bool Screen(Camera cam, Vector3 w, out Vector2 s)
+        {
+            var p = cam.WorldToScreenPoint(w); s = new Vector2(p.x, p.y);
+            return p.z > 0;
+        }
+
+        Vector3 Arc(Vector2 a, Vector2 b, float t, float liftK)
+        {
+            var wa = World(a); var wb = World(b);
+            var p = Vector3.Lerp(wa, wb, t);
+            float lift = Vector2.Distance(a, b) * liftK;
+            p.y += 4 * t * (1 - t) * lift + 2;
+            return p;
+        }
+
+        float PxScale => Mathf.Max(1f, UnityEngine.Screen.height / 1080f);
+
+        void OnEndCamera(ScriptableRenderContext ctx, Camera cam)
+        {
+            if (!visible || !life || !life.Ready || cam != Camera.main) return;
+            var soc = life.Society; if (soc == null) return;
+            if (!lineMat) lineMat = new Material(Resources.Load<Shader>("TerrariumOverlay")) { hideFlags = HideFlags.DontSave };
+            float px = PxScale;
+            GL.PushMatrix();
+            lineMat.SetPass(0);
+            GL.LoadPixelMatrix(0, cam.pixelWidth, 0, cam.pixelHeight);
+            GL.Begin(GL.TRIANGLES);
+
+            // how peoples stand: a line between their largest settlements
+            foreach (var r in soc.Relations)
+            {
+                if (!r.met || r.a.bands.Count == 0 || r.b.bands.Count == 0) continue;
+                Band ba = Largest(r.a), bb = Largest(r.b);
+                var st = r.Stance;
+                Color c = st == Stance.AtWar ? War : st == Stance.Allied || st == Stance.Friendly ? Kin : st == Stance.Hostile ? new Color(1f, .55f, .25f) : new Color(.8f, .82f, .85f);
+                float w = (st == Stance.AtWar ? 3.2f : st == Stance.Allied ? 2.6f : 1.6f) * px;
+                c.a = st == Stance.AtWar ? .75f + .25f * Mathf.Sin(Time.unscaledTime * 5) : st == Stance.Neutral || st == Stance.Wary ? .38f : .6f;
+                float dash = st == Stance.Wary || st == Stance.Hostile ? 9 * px : 0;
+                ArcLine(cam, ba.camp, bb.camp, .06f, c, w, dash, 0);
+                if (r.trading) { var tc = Trade; tc.a = .85f; ArcLine(cam, ba.camp, bb.camp, .06f, tc, 1.3f * px, 5 * px, Time.unscaledTime * 14 * px, 3.2f * px); }
+            }
+
+            // journeys: an arc from home to where they are going, with the party as a dot
+            foreach (var j in soc.journeys)
+            {
+                float end = j.start + j.days, fade = 1 - Mathf.Clamp01((soc.Now - end) / 4f);
+                if (fade <= 0) continue;
+                Color c = j.kind == JourneyKind.Trade ? Trade : j.kind == JourneyKind.Kin ? Kin : j.kind == JourneyKind.Begging ? Beg
+                        : j.kind == JourneyKind.Raid ? War : Color.Lerp(j.tribe.color, Color.white, .35f);
+                c.a = .9f * fade;
+                float lk = j.kind == JourneyKind.Move ? .08f : .16f;
+                ArcLine(cam, j.a, j.b, lk, c, (j.kind == JourneyKind.Raid ? 2.6f : 2f) * px, 7 * px, Time.unscaledTime * 22 * px);
+                // an arrowhead at the far end
+                if (Screen(cam, Arc(j.a, j.b, .93f, lk), out var s0) && Screen(cam, Arc(j.a, j.b, 1f, lk), out var s1)) Arrow(s0, s1, c, 7 * px);
+                if (soc.Now < end)
+                {
+                    float along = j.Along(soc.Now);
+                    if (Screen(cam, Arc(j.a, j.b, along, lk), out var sp)) { Disc(sp, 4.5f * px, new Color(0, 0, 0, .55f * fade)); Disc(sp, 3.2f * px, c); }
+                }
+            }
+
+            // settlements: villages as diamonds, camps as rings, sized by their people
+            foreach (var t in soc.tribes)
+                foreach (var b in t.bands)
+                {
+                    if (!Screen(cam, World(b.camp, 1), out var sp)) continue;
+                    float r = (4.5f + 1.4f * Mathf.Sqrt(b.Count)) * px;
+                    var c = t.color; c.a = 1;
+                    if (b.settled) { Diamond(sp, r + 2 * px, new Color(0, 0, 0, .6f)); Diamond(sp, r, c); Diamond(sp, r * .45f, Color.Lerp(c, Color.white, .6f)); }
+                    else { Ring(sp, r + 1.5f * px, 3.5f * px, new Color(0, 0, 0, .55f)); Ring(sp, r, 2.2f * px, c); if (b.moving) Disc(sp, 2 * px, c); }
+                }
+            GL.End();
+            GL.PopMatrix();
+        }
+
+        static Band Largest(Tribe t) { Band best = t.bands[0]; foreach (var b in t.bands) if (b.Count > best.Count) best = b; return best; }
+
+        void ArcLine(Camera cam, Vector2 a, Vector2 b, float lk, Color c, float w, float dash, float offset, float gap = -1)
+        {
+            const int Seg = 28;
+            Vector2 prev = default; bool havePrev = false; float run = 0; if (gap < 0) gap = dash;
+            for (int i = 0; i <= Seg; i++)
+            {
+                if (!Screen(cam, Arc(a, b, i / (float)Seg, lk), out var s)) { havePrev = false; continue; }
+                if (havePrev)
+                {
+                    float len = Vector2.Distance(prev, s);
+                    if (dash <= 0) Seg2(prev, s, w, c);
+                    else
+                    {
+                        // dashes that march toward the far end
+                        float period = dash + gap, t0 = 0;
+                        while (t0 < len)
+                        {
+                            float ph = Mathf.Repeat(run + t0 - offset, period);
+                            float step = ph < dash ? Mathf.Min(dash - ph, len - t0) : Mathf.Min(period - ph, len - t0);
+                            if (ph < dash) Seg2(Vector2.Lerp(prev, s, t0 / len), Vector2.Lerp(prev, s, (t0 + step) / len), w, c);
+                            t0 += Mathf.Max(step, .5f);
+                        }
+                    }
+                    run += len;
+                }
+                prev = s; havePrev = true;
+            }
+        }
+
+        static void V(Vector2 p, Color c) { GL.Color(c); GL.Vertex3(p.x, p.y, 0); }
+        static void Seg2(Vector2 a, Vector2 b, float w, Color c)
+        {
+            var d = b - a; if (d.sqrMagnitude < 1e-4f) return;
+            var nrm = new Vector2(-d.y, d.x).normalized * w * .5f;
+            V(a - nrm, c); V(a + nrm, c); V(b + nrm, c);
+            V(a - nrm, c); V(b + nrm, c); V(b - nrm, c);
+        }
+        static void Disc(Vector2 p, float r, Color c)
+        {
+            const int K = 14;
+            for (int i = 0; i < K; i++)
+            {
+                float a0 = i * 6.2831853f / K, a1 = (i + 1) * 6.2831853f / K;
+                V(p, c); V(p + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * r, c); V(p + new Vector2(Mathf.Cos(a1), Mathf.Sin(a1)) * r, c);
+            }
+        }
+        static void Ring(Vector2 p, float r, float w, Color c)
+        {
+            const int K = 20;
+            for (int i = 0; i < K; i++)
+            {
+                float a0 = i * 6.2831853f / K, a1 = (i + 1) * 6.2831853f / K;
+                Vector2 d0 = new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)), d1 = new Vector2(Mathf.Cos(a1), Mathf.Sin(a1));
+                Vector2 o0 = p + d0 * (r + w * .5f), i0 = p + d0 * (r - w * .5f), o1 = p + d1 * (r + w * .5f), i1 = p + d1 * (r - w * .5f);
+                V(i0, c); V(o0, c); V(o1, c); V(i0, c); V(o1, c); V(i1, c);
+            }
+        }
+        static void Diamond(Vector2 p, float r, Color c)
+        {
+            Vector2 u = new Vector2(0, r), rt = new Vector2(r, 0);
+            V(p + u, c); V(p + rt, c); V(p - u, c);
+            V(p + u, c); V(p - u, c); V(p - rt, c);
+        }
+        static void Arrow(Vector2 from, Vector2 tip, Color c, float size)
+        {
+            var d = tip - from; if (d.sqrMagnitude < 1e-3f) return; d.Normalize();
+            var n = new Vector2(-d.y, d.x);
+            V(tip, c); V(tip - d * size + n * size * .55f, c); V(tip - d * size - n * size * .55f, c);
+        }
+
+        // ---------------------------------------------------------------- names, stances and the peoples' cards
+        void Styles()
+        {
+            if (nameTag != null) return;
+            Font f = Font.CreateDynamicFontFromOSFont(new[] { "Segoe UI", "Segoe UI Variable Text", "Helvetica Neue", "Arial" }, 14);
+            nameTag = new GUIStyle { font = f, fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter, normal = { textColor = Ink } };
+            tagSmall = new GUIStyle(nameTag) { fontSize = 10, fontStyle = FontStyle.Normal, normal = { textColor = Quiet } };
+            relWord = new GUIStyle(nameTag) { fontSize = 11, alignment = TextAnchor.MiddleCenter };
+            cardHead = new GUIStyle { font = f, fontSize = 13, fontStyle = FontStyle.Bold, normal = { textColor = Color.white } };
+            cardText = new GUIStyle { font = f, fontSize = 11, wordWrap = true, normal = { textColor = Quiet } };
+            box = new GUIStyle { border = new RectOffset(10, 10, 10, 10) };
+            box.normal.background = Solid(new Color(.055f, .07f, .085f, .82f));
+        }
+
+        Texture2D white;
+        static Texture2D Solid(Color c) { var t = new Texture2D(1, 1) { hideFlags = HideFlags.DontSave }; t.SetPixel(0, 0, c); t.Apply(); return t; }
+        void Fill(Rect r, Color c) { if (!white) white = Solid(Color.white); var o = GUI.color; GUI.color = c; GUI.DrawTexture(r, white); GUI.color = o; }
+
+        static void Shadowed(Rect r, string s, GUIStyle st)
+        {
+            var c = st.normal.textColor; st.normal.textColor = new Color(0, 0, 0, .85f);
+            GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), s, st);
+            st.normal.textColor = c; GUI.Label(r, s, st);
+        }
+
+        static string StanceWord(Relation r)
+        {
+            switch (r.Stance)
+            {
+                case Stance.AtWar: return "At war";
+                case Stance.Allied: return r.trading ? "Allies, trading" : "Allies";
+                case Stance.Friendly: return r.trading ? "Friendly, trading" : "Friendly";
+                case Stance.Neutral: return r.trading ? "Trading" : "Neutral";
+                case Stance.Wary: return "Wary";
+                case Stance.Hostile: return "Hostile";
+                default: return "Not yet met";
+            }
+        }
+        static Color StanceColor(Relation r) => r.Stance == Stance.AtWar ? War : r.Stance == Stance.Hostile ? new Color(1f, .6f, .3f)
+            : r.Stance == Stance.Allied || r.Stance == Stance.Friendly ? Kin : r.trading ? Trade : Quiet;
+
+        static readonly string[] TraitShort = { "Fierce", "Wary", "Toil", "Trade", "Curious", "Custom", "Sea" };
+
+        void OnGUI()
+        {
+            if (!visible || !life || !life.Ready) return;
+            var soc = life.Society; var cam = Camera.main; if (soc == null || !cam) return;
+            Styles();
+            float s = PxScale;
+            var old = GUI.matrix; GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1));
+            float H = UnityEngine.Screen.height / s;
+
+            // settlement names, the biggest first; a name that would sit on another is left off
+            var order = new List<Band>(); foreach (var t in soc.tribes) order.AddRange(t.bands);
+            order.Sort((p, q) => q.Count.CompareTo(p.Count));
+            var placed = new List<Rect>();
+            foreach (var b in order)
+                {
+                    if (!Screen(cam, World(b.camp, 1), out var sp)) continue;
+                    float x = sp.x / s, y = H - sp.y / s, r = 6 + 1.4f * Mathf.Sqrt(b.Count);
+                    if (x < -100 || x > UnityEngine.Screen.width / s + 100 || y < -40 || y > H + 40) continue;
+                    float tw = nameTag.CalcSize(new GUIContent(b.name)).x + 6;
+                    var lr = new Rect(x - tw / 2, y + r + 2, tw, 32);
+                    bool clash = false; foreach (var q in placed) if (q.Overlaps(lr)) { clash = true; break; }
+                    if (clash) continue;
+                    placed.Add(lr);
+                    Shadowed(new Rect(x - 110, y + r + 2, 220, 18), b.name, nameTag);
+                    string what = (b.settled ? "village" : b.moving ? "on the move" : "camp") + $" · {b.Count}";
+                    int away = 0; foreach (var p in b.People()) if (p.trip != null) away++;
+                    if (away > 0) what += $" · {away} away";
+                    Shadowed(new Rect(x - 110, y + r + 17, 220, 16), what, tagSmall);
+                }
+            // what stands between peoples, at the middle of each line
+            foreach (var r in soc.Relations)
+            {
+                if (!r.met || r.a.bands.Count == 0 || r.b.bands.Count == 0) continue;
+                Band ba = Largest(r.a), bb = Largest(r.b);
+                if (!Screen(cam, Arc(ba.camp, bb.camp, .5f, .06f), out var mp)) continue;
+                var col = StanceColor(r); var o = relWord.normal.textColor; relWord.normal.textColor = col;
+                Shadowed(new Rect(mp.x / s - 80, H - mp.y / s - 9, 160, 18), StanceWord(r), relWord);
+                relWord.normal.textColor = o;
+            }
+
+            // the peoples' cards, top right
+            float W = UnityEngine.Screen.width / s, pw = 330, lineH = 15;
+            float ph = 34; foreach (var t in soc.tribes) ph += 74 + lineH * Mathf.Max(1, soc.tribes.Count - 1);
+            ph += 64;
+            ph = Mathf.Min(ph, H - 340);
+            panelRect = new Rect(W - pw - 14, 60, pw, ph);
+            GUI.Box(panelRect, GUIContent.none, box);
+            GUILayout.BeginArea(new Rect(panelRect.x + 14, panelRect.y + 10, pw - 28, ph - 16));
+            GUILayout.Label("PEOPLES", new GUIStyle(cardHead) { fontSize = 11, normal = { textColor = new Color(.30f, .76f, .78f) } });
+            foreach (var t in soc.tribes)
+            {
+                GUILayout.Space(6);
+                var row = GUILayoutUtility.GetRect(pw - 28, 18);
+                Fill(new Rect(row.x, row.y + 3, 12, 12), t.color);
+                int villages = 0; foreach (var b in t.bands) if (b.settled) villages++;
+                GUI.Label(new Rect(row.x + 18, row.y, row.width - 18, 18), t.name, cardHead);
+                GUI.Label(new Rect(row.x + 18, row.y + 1, row.width - 18, 18), $"{t.era} · {t.Count} people · {villages} villages, {t.bands.Count - villages} camps", new GUIStyle(cardText) { alignment = TextAnchor.UpperRight });
+                // temperament: seven small bars
+                var tr = GUILayoutUtility.GetRect(pw - 28, 26);
+                float bw = (tr.width - 6 * 4) / 7f;
+                for (int k = 0; k < 7; k++)
+                {
+                    var br = new Rect(tr.x + k * (bw + 4), tr.y + 15, bw, 5);
+                    Fill(br, new Color(1, 1, 1, .1f));
+                    Fill(new Rect(br.x, br.y, br.width * t.traits[k], br.height), Color.Lerp(t.color, Color.white, .25f));
+                    GUI.Label(new Rect(br.x, tr.y, bw + 8, 14), TraitShort[k], new GUIStyle(cardText) { fontSize = 9, wordWrap = false });
+                }
+                foreach (var o in soc.tribes)
+                {
+                    if (o == t) continue;
+                    var r = soc.Rel(t, o);
+                    var lr = GUILayoutUtility.GetRect(pw - 28, lineH);
+                    Fill(new Rect(lr.x + 2, lr.y + 5, 6, 6), o.color);
+                    GUI.Label(new Rect(lr.x + 14, lr.y, 120, lineH), o.name, cardText);
+                    GUI.Label(new Rect(lr.x + 120, lr.y, lr.width - 120, lineH), StanceWord(r) + (r.war ? $" ({r.dead} dead)" : ""), new GUIStyle(cardText) { normal = { textColor = StanceColor(r) } });
+                }
+            }
+            GUILayout.Space(8);
+            GUILayout.Label("Diamonds are villages, rings are camps. Moving arcs are people on the road: gold traders, green carriers of food, pale beggars, red raiders. C hides this view.", cardText);
+            GUILayout.EndArea();
+            GUI.matrix = old;
+        }
+    }
+}

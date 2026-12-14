@@ -78,6 +78,7 @@ namespace Terrarium
         void Settle(Tribe t, Band b, int block, bool instant)
         {
             b.settled = true; b.moving = false;
+            var oldCamp = b.camp;
             // the exact spot: the flattest dry cell near the block's middle
             Vector2 c = land.Center(block); int bestC = st.Cell(c); float bs = -1e9f;
             for (int k = 0; k < 60; k++)
@@ -89,6 +90,7 @@ namespace Terrarium
             }
             b.camp = st.Pos(bestC);
             b.name = BandName(t, b, land.Index(b.camp));
+            if (!instant && (oldCamp - b.camp).sqrMagnitude > 400) Send(JourneyKind.Settlers, b, b, oldCamp, b.camp, 0, false, null);
             if (instant)
                 foreach (var h in b.households)
                 {
@@ -422,7 +424,7 @@ namespace Terrarium
                 bool near = false;
                 foreach (var b in t.bands)
                     foreach (var o in AllBands)
-                        if (o.settled && o.tribe != t && Vector2.Distance(o.camp, b.camp) * TerrariumSim.CellSize < 4000) near = true;
+                        if (o.settled && o.tribe != t && (Vector2.Distance(o.camp, b.camp) * TerrariumSim.CellSize < 4000 || Rel(t, o.tribe).trading)) near = true;
                 if (!near) continue;
                 float p = .3f * (.4f + t.T(Trait.Curiosity)) * (1.3f - t.T(Trait.Tradition));
                 if (R() < p)

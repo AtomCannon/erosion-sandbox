@@ -37,6 +37,7 @@ The atmosphere runs as a 3x time-lapse of the water clock, so a storm crosses th
 | G1, G2, G3 | static geology: structure, granite, coal, ironstone; ore veins; facies, formation thickness, fracture density, uplift pattern |
 | St | what people made, written from the CPU in small edits: kind (field, pasture, floor, yard), field id, path wear. The Life kernel keeps fields in crop, floors bare and worn paths thin; the terrain shader draws furrows, crops and paths from it. Field state lives in a 1024-entry buffer (cover, stage, furrow angle, growth). |
 | Plan | a readback for siting: slope, fertility, aspect, wet or wooded |
+| CivA, CivB (land grid) | civilization view: each people's colour and war zones; lead over the runner-up and strength of claim (borders are the zero line of min(lead, strength - 0.22)) |
 
 ## 1. Atmosphere
 
