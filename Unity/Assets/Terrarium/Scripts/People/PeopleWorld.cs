@@ -1,0 +1,250 @@
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Terrarium
+{
+    /// <summary>
+    /// The living layer on top of the Earth engine: forager tribes and wild animals. Runs on the season
+    /// clock (one day is a 365th of the simulated year), reads the land from the simulation's summaries,
+    /// and draws every person, hut, campfire and animal on the live terrain.
+    /// </summary>
+    [RequireComponent(typeof(TerrariumSim))]
+    public sealed class PeopleWorld : MonoBehaviour
+    {
+        public bool people = true, wildlife = true;
+        [Range(0, 8)] public int tribeCount = 4;     // used when a world is generated
+
+        TerrariumSim sim;
+        public Land Land { get; private set; }
+        public Wildlife Wild { get; private set; }
+        public Society Society { get; private set; }
+        public bool Ready { get; private set; }
+        Rng rng; float lastT; float dayAcc; int day; bool waiting;
+
+        [StructLayout(LayoutKind.Sequential)] struct Agent { public Vector4 a, b; }
+        sealed class Layer
+        {
+            public Mesh mesh; public Material mat; public GraphicsBuffer buf, args; public readonly List<Agent> list = new List<Agent>();
+            public MaterialPropertyBlock mpb = new MaterialPropertyBlock();
+            public float kind, minPx, maxBoost;
+        }
+        Layer persons, huts, fires, animals;
+        readonly List<Layer> layers = new List<Layer>();
+
+        void OnEnable()
+        {
+            sim = GetComponent<TerrariumSim>();
+            sim.Generated += OnGenerated;
+            var shader = Resources.Load<Shader>("TerrariumAgent");
+            persons = MakeLayer(AgentMeshes.Person(), shader, 0, 6f, 24);
+            huts = MakeLayer(AgentMeshes.Hut(), shader, 1, 9f, 10);
+            animals = MakeLayer(AgentMeshes.Quadruped(.36f, .24f, .22f, false), shader, 2, 5f, 16);
+            fires = MakeLayer(AgentMeshes.Fire(), shader, 3, 5f, 8);
+            if (sim.N > 0) OnGenerated();
+        }
+
+        Layer MakeLayer(Mesh m, Shader s, float kind, float minPx, float maxBoost)
+        {
+            var L = new Layer { mesh = m, mat = new Material(s), kind = kind, minPx = minPx, maxBoost = maxBoost };
+            L.args = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 1, GraphicsBuffer.IndirectDrawIndexedArgs.size);
+            layers.Add(L); return L;
+        }
+
+        void OnDisable()
+        {
+            if (sim != null) sim.Generated -= OnGenerated;
+            foreach (var L in layers) { L.buf?.Release(); L.args?.Release(); if (L.mat) Destroy(L.mat); if (L.mesh) Destroy(L.mesh); }
+            layers.Clear();
+        }
+
+        void OnGenerated()
+        {
+            Ready = false; waiting = true; day = 0; dayAcc = 0; Log.Clear(); Stats.Clear();
+            rng = new Rng(sim.seed * 31 + 7);
+            Land = new Land(sim);
+            Wild = new Wildlife(Land, sim.N, sim.seed);
+            Society = new Society(sim, Land, Wild, sim.seed);
+            Society.chronicle = Chronicle;
+            lastT = sim.SimTime;
+        }
+
+        /// <summary>What has happened to the people and animals, newest last: "Year 3, autumn: ...".</summary>
+        public readonly List<string> Log = new List<string>();
+        void Chronicle(string s)
+        {
+            sim.Climate.Event(s, sim.SimTime);
+            float ph = sim.Climate.Phase;
+            string season = ph < .25f ? "spring" : ph < .5f ? "summer" : ph < .75f ? "autumn" : "winter";
+            Log.Add($"Year {Mathf.FloorToInt(day / 365f) + 1}, {season}: {s}");
+            if (Log.Count > 300) Log.RemoveAt(0);
+        }
+
+        /// <summary>A line of numbers every fifteen days, for tuning: people, their condition, stores, herds, and the land's food.</summary>
+        public readonly List<string> Stats = new List<string>();
+        void Record(float phase)
+        {
+            int n = 0; float en = 0, hl = 0, food = 0, worstE = 2; string worst = "";
+            if (Society != null) foreach (var b in Society.AllBands)
+            {
+                food += b.food; int bn = 0; float be = 0;
+                foreach (var p in b.People()) { n++; bn++; be += p.energy; en += p.energy; hl += p.health; }
+                if (bn > 0 && be / bn < worstE) { worstE = be / bn; worst = $"{b.name} n{bn} e{be / bn:F2} f{b.food:F0} y{b.lastYield:F2} T{Land.MeanTempAt(Land.Index(b.camp)):F1}"; }
+            }
+            double pf = 0, fo = 0, sn = 0; for (int i = 0; i < Land.plantFood.Length; i++) { pf += Land.plantFood[i]; fo += Land.forage[i]; sn += Land.snow[i]; }
+            float k = 1f / Land.plantFood.Length;
+            Stats.Add($"d{day} ph{phase:F2} ppl {n} en {en / Mathf.Max(1, n):F2} hl {hl / Mathf.Max(1, n):F2} food {food:F0} | deer {Wild.Count(Species.Deer)} ibex {Wild.Count(Species.Ibex)} wolf {Wild.Count(Species.Wolf)} | plant {pf * k:F2} forage {fo * k:F2} snow {sn * k:F2} | worst {worst}");
+            if (Stats.Count > 400) Stats.RemoveAt(0);
+        }
+
+        void Update()
+        {
+            if (Land == null) return;
+            if (waiting)
+            {
+                if (!Land.Refresh(true)) return;
+                waiting = false;
+                if (wildlife) Wild.Populate();
+                if (people && tribeCount > 0) Society.Found(tribeCount);
+                Ready = true; lastT = sim.SimTime;
+                return;
+            }
+            Land.Refresh(false);
+            float dts = Mathf.Max(0, sim.SimTime - lastT); lastT = sim.SimTime;
+            float dayLen = sim.Climate.yearLength / 365f;
+            dayAcc += dts;
+            int guard = 0;
+            while (dayAcc >= dayLen && guard++ < 40)
+            {
+                dayAcc -= dayLen; day++;
+                float phase = sim.Climate.Phase;
+                Land.Day(phase, rng);
+                if (wildlife) Wild.Day(phase, Society, Chronicle);
+                if (people) Society.Day(day, phase);
+                if (day % 15 == 0) Record(phase);
+            }
+            if (guard >= 40) dayAcc = 0;   // far behind (huge speed): skip rather than stall the frame
+            float dayFrac = Mathf.Repeat(sim.SimTime / dayLen, 1f);
+            if (wildlife) Wild.Move(dts, dayLen);
+            if (people) Society.Animate(dayFrac, dts, dayLen);
+        }
+
+        // ---------------------------------------------------------------- drawing
+        static uint Hash(int a, int b) { uint h = (uint)a * 747796405u + (uint)b * 2891336453u; h ^= h >> 16; h *= 2246822519u; h ^= h >> 13; return h; }
+        static float H01(int a, int b) => (Hash(a, b) & 0xffff) / 65535f;
+
+        void LateUpdate()
+        {
+            if (!Ready) return;
+            foreach (var L in layers) L.list.Clear();
+            float t = sim.SimTime;
+            if (people)
+                foreach (var b in Society.AllBands)
+                {
+                    var tc = b.tribe.color;
+                    if (!b.moving)
+                    {
+                        foreach (var h in b.households)
+                        {
+                            var hp = b.camp + h.hutOffset;
+                            var hide = Color.Lerp(new Color(.62f, .52f, .38f), tc, .22f);
+                            huts.list.Add(new Agent { a = new Vector4(hp.x, hp.y, h.hutYaw, 4.2f), b = new Vector4(hide.r, hide.g, hide.b, 0) });
+                        }
+                        fires.list.Add(new Agent { a = new Vector4(b.camp.x, b.camp.y, 0, 1.3f), b = new Vector4(.4f, .38f, .35f, 0) });
+                    }
+                    foreach (var p in b.People())
+                    {
+                        float size = p.age < 14 ? .75f + p.age * .065f : 1.7f + (p.female ? -.1f : 0);
+                        var c = p.Elder ? Color.Lerp(tc, new Color(.6f, .58f, .55f), .4f) : tc;
+                        float yaw = H01(p.id, 3) * 6.283f;
+                        if (p.work != Work.Camp) { var w = (p.work == Work.Hunt && p.quarry != null ? p.quarry.pos : p.site) - p.pos; if (w.sqrMagnitude > 1) yaw = Mathf.Atan2(w.x, w.y); }
+                        persons.list.Add(new Agent { a = new Vector4(p.pos.x, p.pos.y, yaw, size), b = new Vector4(c.r, c.g, c.b, 0) });
+                    }
+                }
+            if (wildlife)
+                foreach (var h in Wild.herds)
+                {
+                    Color c = h.species == Species.Deer ? new Color(.47f, .31f, .19f) : h.species == Species.Ibex ? new Color(.58f, .53f, .45f) : new Color(.44f, .43f, .42f);
+                    float spread = (h.species == Species.Wolf ? 2f : 3f) + 1.5f * Mathf.Sqrt(h.count);
+                    for (int k = 0; k < h.count; k++)
+                    {
+                        float a = H01(h.id, k * 2) * 6.283f, r = Mathf.Sqrt(H01(h.id, k * 2 + 1)) * spread;
+                        float wob = Mathf.Sin(t * .05f + k * 1.3f) * .8f;
+                        var p = h.pos + new Vector2(Mathf.Cos(a + wob * .1f), Mathf.Sin(a + wob * .1f)) * r;
+                        float yaw = h.heading + (H01(h.id, k + 99) - .5f) * 2.2f;
+                        float sz = Wildlife.SizeM(h.species) * (.8f + .35f * H01(h.id, k + 7));
+                        animals.list.Add(new Agent { a = new Vector4(p.x, p.y, yaw, sz), b = new Vector4(c.r, c.g, c.b, 0) });
+                    }
+                }
+
+            var cam = Camera.main; if (!cam) return;
+            float cpp = cam.orthographic ? 2 * cam.orthographicSize / Mathf.Max(1, cam.pixelHeight)
+                                         : 2 * Mathf.Tan(cam.fieldOfView * .5f * Mathf.Deg2Rad) * 600f / Mathf.Max(1, cam.pixelHeight);
+            var wb = new Bounds(Vector3.up * (sim.Relief * .5f) * TerrariumSim.VEX, new Vector3(sim.N + 40, (sim.Relief + 200) * TerrariumSim.VEX, sim.N + 40));
+            foreach (var L in layers)
+            {
+                if (L.list.Count == 0) continue;
+                if (L.buf == null || L.buf.count < L.list.Count)
+                {
+                    L.buf?.Release();
+                    L.buf = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Mathf.NextPowerOfTwo(L.list.Count + 16), 32);
+                }
+                L.buf.SetData(L.list);
+                L.args.SetData(new[] { new GraphicsBuffer.IndirectDrawIndexedArgs { indexCountPerInstance = L.mesh.GetIndexCount(0), instanceCount = (uint)L.list.Count, startIndex = L.mesh.GetIndexStart(0), baseVertexIndex = L.mesh.GetBaseVertex(0), startInstance = 0 } });
+                L.mpb.SetBuffer("_Agents", L.buf);
+                L.mpb.SetFloat("_Kind", L.kind); L.mpb.SetFloat("_MinPixels", L.minPx); L.mpb.SetFloat("_MaxBoost", L.maxBoost); L.mpb.SetFloat("_AgentCPP", cpp);
+                Graphics.RenderMeshIndirect(new RenderParams(L.mat) { matProps = L.mpb, worldBounds = wb, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, L.mesh, L.args);
+            }
+        }
+
+        // ---------------------------------------------------------------- for the inspector and status bar
+        public string Summary()
+        {
+            if (!Ready) return "";
+            var parts = new List<string>();
+            if (people) parts.Add($"{Society.Population} people in {Society.BandCount} bands");
+            if (wildlife) parts.Add($"{Wild.Count(Species.Deer)} deer, {Wild.Count(Species.Ibex)} ibex, {Wild.Count(Species.Wolf)} wolves");
+            return string.Join("  ·  ", parts);
+        }
+
+        public void Describe(Vector3 hit, List<string> lines)
+        {
+            if (!Ready) return;
+            var at = new Vector2(hit.x, hit.z);
+            Band near = null; float bd = 70;
+            foreach (var b in Society.AllBands) { float d = Vector2.Distance(b.camp, at); if (d < bd) { bd = d; near = b; } }
+            if (near != null)
+            {
+                int kids = 0, elders = 0; foreach (var p in near.People()) { if (p.Child) kids++; else if (p.Elder) elders++; }
+                float need = 0; foreach (var p in near.People()) need += p.Need;
+                lines.Add($"{near.name} band of the {near.tribe.name} ({near.tribe.era.ToLowerInvariant()})");
+                lines.Add($"{near.Count} people in {near.households.Count} families: {kids} children, {elders} elders");
+                lines.Add(near.moving ? "Moving camp" : $"Food stored for {(need > 0 ? near.food / need : 0):0} days, firewood {near.wood:0} days");
+                lines.Add(TraitLine(near.tribe));
+            }
+            var herd = Wild.Nearest(at, 30, false);
+            if (herd != null) lines.Add(herd.species == Species.Wolf ? $"A pack of {herd.count} wolves" : $"A herd of {herd.count} {Wildlife.Names[(int)herd.species]}" + (herd.energy < .35f ? ", thin and hungry" : ""));
+            int i = Land.Index(at);
+            if (Land.IsShallowWater(i))
+            {
+                float k = Land.FishCapacity(i), f = Land.fish[i];
+                if (k > .5f) lines.Add(f > k * .6f ? "Plenty of fish" : f > k * .25f ? "Some fish" : "Few fish left");
+            }
+            else if (Land.plantFood[i] > Land.AreaHa * 2) lines.Add("Berries, nuts and roots to gather");
+        }
+
+        static string TraitLine(Tribe t)
+        {
+            var words = new List<string>();
+            if (t.T(Trait.Aggression) > .65f) words.Add("fierce"); else if (t.T(Trait.Aggression) < .35f) words.Add("peaceable");
+            if (t.T(Trait.Caution) > .65f) words.Add("wary");
+            if (t.T(Trait.Industry) > .65f) words.Add("hard-working");
+            if (t.T(Trait.Trade) > .65f) words.Add("open to strangers");
+            if (t.T(Trait.Curiosity) > .65f) words.Add("restless explorers");
+            if (t.T(Trait.Tradition) > .65f) words.Add("bound to old ways");
+            if (t.T(Trait.Seafaring) > .65f) words.Add("people of the water");
+            return words.Count > 0 ? "Known as " + string.Join(", ", words) : "An even-tempered people";
+        }
+    }
+}

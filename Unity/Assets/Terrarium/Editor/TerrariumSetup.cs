@@ -27,6 +27,7 @@ namespace Terrarium.EditorTools
             var world = new GameObject("Terrarium");
             var sim = world.AddComponent<TerrariumSim>();
             var view = world.AddComponent<TerrariumView>();
+            world.AddComponent<PeopleWorld>();
             var ui = world.AddComponent<TerrariumUI>();
             var orbit = camGo.AddComponent<OrbitCamera>();
             orbit.sim = sim;

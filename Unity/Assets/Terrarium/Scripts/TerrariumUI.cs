@@ -19,6 +19,7 @@ namespace Terrarium
         static readonly int[] Sizes = { 512, 1024, 2048 };
 
         TerrariumSim sim;
+        PeopleWorld life;
         Tool tool = Tool.Look;
         float brushSize = 9, strength = .5f, fps = 60;
         int pendingSize; Scenario pendingScenario;
@@ -29,6 +30,8 @@ namespace Terrarium
         void OnEnable()
         {
             sim = GetComponent<TerrariumSim>();
+            life = GetComponent<PeopleWorld>();
+            if (!life) life = gameObject.AddComponent<PeopleWorld>();
             pendingSize = sim.size; pendingScenario = sim.scenario;
             sim.Generated += () => brushSize = Mathf.Round(9 * Mathf.Sqrt(sim.N / 384f));
         }
@@ -187,6 +190,8 @@ namespace Terrarium
             float peakC = cl.temp - .0065f * sim.Relief;
             string spd = sim.paused ? "Paused" : SpeedText(sim.ActualSpeed) + (sim.ActualSpeed < sim.speed * .8f ? $" (asked {SpeedText(sim.speed)})" : "");
             string status = $"Year {cl.Year}  ·  {cl.SeasonName}  ·  {F(cl.temp)}°F, peaks {F(peakC)}°F  ·  {cl.WeatherName}, wind {Mathf.RoundToInt(cl.windSpeed * 2.237f)} mph from the {Compass(-cl.windDir)}  ·  {spd}  ·  {Mathf.RoundToInt(fps)} fps";
+            string pop = life ? life.Summary() : "";
+            if (pop.Length > 0) status += "  ·  " + pop;
             float sw = label.CalcSize(new GUIContent(status)).x + 36;
             hud = new Rect(W / 2 - sw / 2, 12, sw, 32);
             GUI.Box(hud, GUIContent.none, box);
@@ -253,6 +258,19 @@ namespace Terrarium
             if (view) view.drawClouds = GUILayout.Toggle(view.drawClouds, "Clouds", "Button");
             GUILayout.EndHorizontal();
 
+            Section("Life");
+            if (life)
+            {
+                GUILayout.BeginHorizontal();
+                life.people = GUILayout.Toggle(life.people, "People", "Button");
+                life.wildlife = GUILayout.Toggle(life.wildlife, "Wildlife", "Button");
+                GUILayout.EndHorizontal();
+                float tc = life.tribeCount;
+                Slider("Tribes", ref tc, 0, 8, $"{Mathf.RoundToInt(tc)}");
+                life.tribeCount = Mathf.RoundToInt(tc);
+                GUILayout.Label("Forager tribes, each with its own temperament. The number of tribes applies when you regenerate.", small);
+            }
+
             Section("Shape the land");
             int sel = GUILayout.SelectionGrid((int)tool, ToolNames, 4);
             tool = (Tool)sel;
@@ -271,7 +289,7 @@ namespace Terrarium
             GUI.skin = oldSkin;
         }
 
-        const float PanelHeight = 800;
+        const float PanelHeight = 900;
         static string Compass(Vector2 d)
         {
             // map +x is east, +z (cells) is south on screen? Use the sun: it is in the south at noon, toward (-x, +z).
@@ -326,10 +344,11 @@ namespace Terrarium
                 if (e5.z > 5 && plz.z + plz.w > .15f) lines.Add($"Trees about {Mathf.RoundToInt(e5.z / 5) * 5} years old");
                 if (e5.w > .2f) lines.Add("Boulders strewn across the ground");
             }
+            if (life) life.Describe(hit, lines);
             var air = sim.Air.At(sim.N, hit.x, hit.z);
             if (air.z > .3f) lines.Add($"{(sim.Climate.temp - .0065f * (hit.y - sim.seaLevel) < .5f ? "Snowing" : "Raining")} {air.z / 25.4f:0.00} in/h");
             float h = 26 + lines.Count * 20;
-            var r = new Rect(14, Screen.height / UiScale - h - 14, 340, h);
+            var r = new Rect(W - 400 - 14, Screen.height / UiScale - h - 14, 400, h);
             GUI.Box(r, GUIContent.none, box);
             for (int i = 0; i < lines.Count; i++) GUI.Label(new Rect(r.x + 16, r.y + 12 + i * 20, r.width - 32, 20), lines[i], i == 0 ? zone : insp);
         }

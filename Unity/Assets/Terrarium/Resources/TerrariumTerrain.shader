@@ -62,7 +62,8 @@ Shader "Terrarium/Terrain"
             {
                 float3 n = normalize(i.nor);
                 float2 xz = i.wpos.xz;
-                float n1 = tnoise(xz * 0.31), n2 = tnoise(xz * 1.6), n3 = tnoise(xz * 7);
+                float2 xr = float2(xz.x * 0.8 - xz.y * 0.6, xz.x * 0.6 + xz.y * 0.8);   // turned off the grid so no lattice shows
+                float n1 = tgnoise(xz * 0.31), n2 = tgnoise(xr * 1.6), n3 = tnoise(xr * 7 + 17.3);
                 float nz = n1 * 0.5 + n2 * 0.3 + n3 * 0.2;
                 // bedrock: type and ore bodies at this point's elevation, sampled smoothly so veins have clean edges
                 float2 guv = (xz + _TN * 0.5) / _TN;

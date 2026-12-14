@@ -187,7 +187,7 @@ namespace Terrarium
             Tm = MakeRT(N, GraphicsFormat.R16G16B16A16_SFloat, FilterMode.Bilinear);
             F = MakeRT(N, GraphicsFormat.R32G32B32A32_SFloat);
             Hs = MakeRT(N, GraphicsFormat.R32G32_SFloat);
-            D = MakeRT(N, GraphicsFormat.R16G16B16A16_SFloat, FilterMode.Bilinear);
+            D = MakeRT(N, GraphicsFormat.R32G32B32A32_SFloat, FilterMode.Bilinear);   // full float: half precision steps heights by 0.5 m up high, which drew terraces
             int ecoStep = Mathf.Max(2, N / 256); EcoSize = N / ecoStep;
             E = MakeRT(EcoSize, GraphicsFormat.R32G32B32A32_SFloat);
             E2 = MakeRT(EcoSize, GraphicsFormat.R32G32B32A32_SFloat);

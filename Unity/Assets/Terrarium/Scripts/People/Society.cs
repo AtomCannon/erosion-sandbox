@@ -1,0 +1,550 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Terrarium
+{
+    public enum Work : byte { Camp, Gather, Hunt, Fish, Wood, Travel }
+
+    /// <summary>Personality traits, 0..1. They tilt choices; they never override hunger.</summary>
+    public enum Trait { Aggression, Caution, Industry, Trade, Curiosity, Tradition, Seafaring }
+
+    public sealed class Person
+    {
+        public int id; public string name;
+        public float age; public bool female;
+        public float health = 1, energy = .9f, skill = .5f;
+        public Household home; public Person partner, mother;
+        public float lastBirth = -99;      // in years of the simulation
+        public Work work; public Vector2 pos, site; public Herd quarry;
+        public Vector2 jitter;             // where around the camp this person sits
+        public bool alive = true;
+        public bool Child => age < 14;
+        public bool Elder => age >= 55;
+        public bool Worker => !Child && !Elder || (age >= 9 && age < 14);   // the hungry and sick still go out; they just bring back less
+        public float Need => age < 3 ? .35f : age < 10 ? .6f : age < 14 ? .85f : Elder ? .85f : 1f;
+    }
+
+    public sealed class Household
+    {
+        public readonly List<Person> members = new List<Person>();
+        public Vector2 hutOffset;          // hut position relative to the camp (cells)
+        public float hutYaw;
+    }
+
+    public sealed class Band
+    {
+        public Tribe tribe; public string name;
+        public Vector2 camp, from;         // camp centre (cells); where a move started
+        public readonly List<Household> households = new List<Household>();
+        public float food = 60, wood = 20; // stores, person-days of food and days of firewood
+        public float huntPressure;         // recent hunting nearby (animals grow wary)
+        public int campSince, moveDay = -1, lastEval;
+        public bool moving; public Vector2 nextCamp;
+        public float lastYield;            // food brought in yesterday per worker
+        public int Count { get { int c = 0; foreach (var h in households) c += h.members.Count; return c; } }
+        public IEnumerable<Person> People() { foreach (var h in households) foreach (var p in h.members) yield return p; }
+    }
+
+    public sealed class Tribe
+    {
+        public string name; public Color color; public string era = "Foragers";
+        public readonly float[] traits = new float[7];
+        public readonly List<Band> bands = new List<Band>();
+        public bool[] known;               // blocks someone has seen
+        public float[] floods;             // blocks where floods drove the tribe out
+        public float T(Trait t) => traits[(int)t];
+        public int Count { get { int c = 0; foreach (var b in bands) c += b.Count; return c; } }
+    }
+
+    /// <summary>
+    /// Forager bands: every person is simulated. Each day adults choose between gathering, hunting,
+    /// fishing and fetching firewood by what they expect to bring home, children help near camp, and
+    /// the band eats from its stores. People are born, marry, age and die; bands move camp with the
+    /// seasons and the food, flee floods and fires, and split when they grow too big.
+    /// </summary>
+    public sealed class Society
+    {
+        public readonly List<Tribe> tribes = new List<Tribe>();
+        readonly Land land; readonly Wildlife wild; readonly TerrariumSim sim; readonly Rng rng;
+        int nextId;
+        public int births, deaths, starved;
+        public Action<string> chronicle;
+
+        public Society(TerrariumSim sim, Land land, Wildlife wild, int seed) { this.sim = sim; this.land = land; this.wild = wild; rng = new Rng(seed * 13 + 5); }
+
+        public IEnumerable<Band> AllBands { get { foreach (var t in tribes) foreach (var b in t.bands) yield return b; } }
+        public int Population { get { int c = 0; foreach (var t in tribes) c += t.Count; return c; } }
+        public int BandCount { get { int c = 0; foreach (var t in tribes) c += t.bands.Count; return c; } }
+        float R() => rng.Next();
+        float Years => sim.SimTime / sim.Climate.yearLength;
+        int BlocksFor(float metres) => Mathf.Max(2, Mathf.RoundToInt(metres / land.BlockM));
+
+        // ---------------------------------------------------------------- founding
+        static readonly Color[] Palette =
+        {
+            new Color(.72f, .30f, .22f), new Color(.22f, .45f, .70f), new Color(.80f, .62f, .20f), new Color(.40f, .62f, .30f),
+            new Color(.58f, .34f, .62f), new Color(.20f, .62f, .62f), new Color(.82f, .45f, .55f), new Color(.55f, .50f, .42f)
+        };
+
+        public void Found(int tribeCount)
+        {
+            tribes.Clear(); births = deaths = starved = 0;
+            int G = land.G;
+            var taken = new List<Vector2>();
+            for (int t = 0; t < tribeCount; t++)
+            {
+                var tr = new Tribe { name = Names.Tribe(rng), color = Palette[t % Palette.Length] };
+                for (int k = 0; k < 7; k++) tr.traits[k] = Mathf.Clamp01(.5f + (R() - .5f) * .8f);
+                tr.known = new bool[G * G]; tr.floods = new float[G * G];
+                // a homeland well away from the other tribes
+                Vector2 home = Vector2.zero; float bestS = -1e9f;
+                for (int s = 0; s < 220; s++)
+                {
+                    int i = (int)(R() * G * G); if (land.IsWater(i) || land.slope[i] > .45f) continue;
+                    var c = land.Center(i);
+                    float sep = 1e9f; foreach (var o in taken) sep = Mathf.Min(sep, Vector2.Distance(o, c));
+                    float sc = CampScore(tr, null, i, false) + Mathf.Min(sep, sim.N * .45f) / sim.N * 6;
+                    if (sc > bestS) { bestS = sc; home = c; }
+                }
+                taken.Add(home);
+                Reveal(tr, land.Index(home), BlocksFor(7000));
+                tribes.Add(tr);
+                for (int b = 0; b < 2; b++)
+                {
+                    var band = new Band { tribe = tr };
+                    int at = b == 0 ? land.Index(home) : BestCamp(tr, band, land.Index(home), BlocksFor(5000), BlocksFor(2500));
+                    if (at < 0) at = land.Index(home);
+                    band.camp = land.Center(at) + new Vector2(R() - .5f, R() - .5f) * land.Cells * .5f;
+                    band.name = BandName(tr, band, at);
+                    int hh = 4 + (int)(R() * 3);
+                    for (int h = 0; h < hh; h++) band.households.Add(NewFamily(band));
+                    foreach (var p in band.People()) p.pos = band.camp + p.jitter;
+                    band.food = band.Count * 45;   // what is left of the winter stores
+                    tr.bands.Add(band);
+                }
+            }
+        }
+
+        Person NewPerson(float age, bool female, Household h)
+        {
+            var p = new Person { id = nextId++, age = age, female = female, home = h, skill = Mathf.Clamp01(.25f + age * .02f + (R() - .5f) * .3f) };
+            p.name = Names.Person(rng, female);
+            p.jitter = Jitter();
+            h.members.Add(p); return p;
+        }
+
+        Vector2 Jitter() { float a = R() * 6.283f, r = 2 + R() * 5; return new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r; }
+
+        Household NewFamily(Band band)
+        {
+            var h = new Household(); PlaceHut(band, h);
+            float ma = 18 + R() * 20, fa = Mathf.Max(16, ma - 2 + (R() - .5f) * 8);
+            var man = NewPerson(ma, false, h); var woman = NewPerson(fa, true, h);
+            man.partner = woman; woman.partner = man;
+            int kids = (int)(R() * Mathf.Min(5, (fa - 16) / 3f + 1));
+            for (int k = 0; k < kids; k++) { var c = NewPerson(R() * Mathf.Min(14, fa - 16), R() < .5f, h); c.mother = woman; }
+            woman.lastBirth = Years - R() * 2;
+            if (R() < .3f) NewPerson(55 + R() * 12, R() < .6f, h);
+            return h;
+        }
+
+        void PlaceHut(Band band, Household h)
+        {
+            float a = R() * 6.283f, r = 3 + R() * 4 + band.households.Count * .6f;
+            h.hutOffset = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r;
+            h.hutYaw = Mathf.Atan2(-h.hutOffset.x, -h.hutOffset.y);   // door toward the fire
+        }
+
+        void Reveal(Tribe t, int centre, int r)
+        {
+            int G = land.G, x0 = centre % G, y0 = centre / G;
+            for (int y = Math.Max(0, y0 - r); y <= Math.Min(G - 1, y0 + r); y++)
+                for (int x = Math.Max(0, x0 - r); x <= Math.Min(G - 1, x0 + r); x++)
+                    if ((x - x0) * (x - x0) + (y - y0) * (y - y0) <= r * r) t.known[y * G + x] = true;
+        }
+
+        // ---------------------------------------------------------------- choosing a camp
+        /// <summary>How good a block is for a camp, from what the tribe knows.</summary>
+        float CampScore(Tribe t, Band self, int i, bool winter)
+        {
+            if (land.IsShallowWater(i) || land.fire[i] > .5f) return -99;
+            float sl = land.slope[i];
+            if (sl > .4f) return -50;
+            int rg = BlocksFor(2000), rf = BlocksFor(2500), rh = BlocksFor(5000);
+            float food = land.SumAround(land.plantFood, i, rg) * .5f
+                       + land.SumAround(land.fish, i, rf) * (.25f + .5f * t.T(Trait.Seafaring)) * .3f
+                       + land.SumAround(land.forage, i, rh) * 3f;
+            float s = Mathf.Log(1 + food) * 2;
+            s -= sl * 6;                                                      // flat ground
+            s -= Mathf.Max(0, land.waterDist[i] - 3) * .25f;                  // water close by
+            // flood risk: low ground right beside water, and places the tribe has been flooded out of
+            float above = 99; int G = land.G, x0 = i % G, y0 = i / G;
+            for (int y = Math.Max(0, y0 - 3); y <= Math.Min(G - 1, y0 + 3); y++)
+                for (int x = Math.Max(0, x0 - 3); x <= Math.Min(G - 1, x0 + 3); x++)
+                { int j = y * G + x; if (land.IsShallowWater(j)) above = Mathf.Min(above, land.height[i] - (land.height[j] + land.water[j])); }
+            s -= Mathf.Clamp01((3 - above) / 3f) * (1.5f + 2 * t.T(Trait.Caution));
+            s -= t.floods[i] * 3;
+            // a little height over the surroundings for the cautious: a view of the approaches
+            float rel = land.height[i] - (land.height[Math.Max(0, i - 4)] + land.height[Math.Min(G * G - 1, i + 4)]) * .5f;
+            s += Mathf.Clamp(rel / 30f, -1, 1) * t.T(Trait.Caution) * .6f;
+            s -= land.snow[i] * (winter ? 3 : 1);
+            if (winter) s -= Mathf.Max(0, land.height[i] - sim.seaLevel - 300) * .004f;   // winter camps in the valleys
+            s += (land.broad[i] + land.conifer[i]) * .6f;                    // shelter and firewood
+            s -= Mathf.Max(0, -land.TempAt(i)) * .05f;
+            // keep apart from other bands
+            foreach (var b in AllBands)
+            {
+                if (b == self) continue;
+                float d = Vector2.Distance(b.camp, land.Center(i)) * 6f / 1000f;
+                if (d < 3) s -= (3 - d) * (b.tribe == t ? 1.2f : 2.5f);
+            }
+            return s;
+        }
+
+        int BestCamp(Tribe t, Band self, int around, int radius, int minDist)
+        {
+            int G = land.G, x0 = around % G, y0 = around / G, best = -1; float bs = -1e9f;
+            bool winter = sim.Climate.Phase > .66f;
+            for (int s = 0; s < 90; s++)
+            {
+                float a = R() * 6.283f, r = minDist + R() * Mathf.Max(1, radius - minDist);
+                int x = x0 + Mathf.RoundToInt(Mathf.Cos(a) * r), y = y0 + Mathf.RoundToInt(Mathf.Sin(a) * r);
+                if (!land.Inside(x, y)) continue;
+                int i = y * G + x; if (!t.known[i]) continue;
+                float sc = CampScore(t, self, i, winter) - r * .02f;
+                if (sc > bs) { bs = sc; best = i; }
+            }
+            return best;
+        }
+
+        // ---------------------------------------------------------------- one day
+        public void Day(int day, float phase)
+        {
+            float yrs = Years;
+            bool winter = phase > .75f || phase < .03f;
+            foreach (var t in tribes.ToArray())
+            {
+                foreach (var b in t.bands.ToArray()) BandDay(t, b, day, phase, winter, yrs);
+                if (day % 5 == 0) ShareFood(t);
+                if (t.bands.Count == 0) { tribes.Remove(t); chronicle?.Invoke($"The {t.name} are no more"); }
+            }
+            if (day % 30 == 0) Marriages();
+        }
+
+        /// <summary>Kin look after kin: a band with food to spare carries some to a band of the same people that is going hungry.</summary>
+        void ShareFood(Tribe t)
+        {
+            if (t.bands.Count < 2) return;
+            foreach (var poor in t.bands)
+            {
+                if (poor.moving) continue;
+                float need = 0; foreach (var p in poor.People()) need += p.Need;
+                if (need <= 0 || poor.food > need * 4) continue;
+                Band rich = null; float spare = 0;
+                foreach (var o in t.bands)
+                {
+                    if (o == poor || o.moving) continue;
+                    float on = 0; foreach (var p in o.People()) on += p.Need;
+                    float s = o.food - on * 40;                    // keep forty days for themselves
+                    if (s > spare && Vector2.Distance(o.camp, poor.camp) < 30000 / 6f) { spare = s; rich = o; }
+                }
+                if (rich == null) continue;
+                float give = Mathf.Min(spare * .5f, need * 20);
+                rich.food -= give; poor.food += give * .9f;           // a little is eaten on the way
+                if (R() < .25f) chronicle?.Invoke($"The {rich.name} carried food to their hungry kin, the {poor.name}");
+            }
+        }
+
+        /// <summary>A band is known by its people and its camp; two camps of one people by the same kind of place are told apart as upper and lower.</summary>
+        string BandName(Tribe t, Band b, int block)
+        {
+            string place = Names.Place(land, block), name = t.name + " " + place;
+            foreach (var o in t.bands)
+                if (o != b && o.name != null && o.name.EndsWith(place))
+                    return t.name + (land.height[block] > land.height[land.Index(o.camp)] ? " Upper " : " Lower ") + place;
+            return name;
+        }
+
+        const int GatherR = 2, FishR = 3;              // blocks: about 6 ha of thicket, or 300 m of river either way
+        const float GatherFrac = .08f, FishFrac = .05f;   // share of the patch one person can take in a day
+
+        void BandDay(Tribe t, Band b, int day, float phase, bool winter, float yrs)
+        {
+            int here = land.Index(b.camp);
+            b.huntPressure *= .96f;
+            // danger: rising water or fire at the camp sends everyone off at once
+            bool flood = land.water[here] > .15f, burning = false;
+            for (int k = 0; k < 6 && !burning; k++)
+            {
+                int j = land.Index(b.camp + new Vector2(Mathf.Cos(k), Mathf.Sin(k)) * 60);
+                if (land.fire[j] > 1) burning = true;
+            }
+            if ((flood || burning) && !b.moving)
+            {
+                if (flood) t.floods[here] += 1;
+                int to = BestCamp(t, b, here, BlocksFor(6000), BlocksFor(1500));
+                if (to >= 0) { StartMove(b, to, day); chronicle?.Invoke(flood ? $"Floodwater drove the {b.name} from their camp" : $"Wildfire drove the {b.name} from their camp"); }
+            }
+            if (b.moving)
+            {
+                if (day >= b.moveDay + 1) { b.moving = false; b.camp = b.nextCamp; b.campSince = day; b.name = BandName(t, b, land.Index(b.camp)); Reveal(t, land.Index(b.camp), BlocksFor(3000)); }
+                Eat(b, winter); Life(t, b, yrs, phase);
+                return;
+            }
+
+            // --- work: everyone able picks what should bring in the most today
+            var workers = new List<Person>();
+            foreach (var p in b.People()) { p.work = Work.Camp; p.quarry = null; if (p.Worker && p.age >= 9) workers.Add(p); }
+            int rg = BlocksFor(2200), rf = BlocksFor(2800);
+            // a forager works a patch of several hectares in a day, and a fisher a reach of river or shore
+            int gatherAt = BestSpot(t, land.plantFood, here, rg, out _);
+            int fishAt = BestSpot(t, land.fish, here, rf, out _);
+            float gatherStock = gatherAt >= 0 ? land.SumAround(land.plantFood, gatherAt, GatherR) : 0;
+            float fishStock = fishAt >= 0 ? land.SumAround(land.fish, fishAt, FishR) : 0;
+            Herd game = wild.Nearest(b.camp, 6500 / 6f, true);
+            float need = 0; foreach (var p in b.People()) need += p.Need;
+            float woodNeed = winter ? 1.2f : phase > .55f ? .6f : .25f;
+            int woodWorkers = b.wood < 30 * woodNeed ? Mathf.Max(1, workers.Count / 8) : 0;
+            float ind = .75f + .5f * t.T(Trait.Industry), sea = .6f + .8f * t.T(Trait.Seafaring);
+            int hunters = 0; float brought = 0;
+            workers.Sort((x, y) => y.skill.CompareTo(x.skill));
+            foreach (var p in workers)
+            {
+                bool youth = p.age < 14;
+                // expected returns, person-days of food
+                float eg = gatherAt >= 0 ? Mathf.Min(gatherStock * GatherFrac, 3.5f) * (.5f + p.skill) * ind : 0;
+                float ef = fishAt >= 0 ? Mathf.Min(fishStock * FishFrac, 3f) * (.4f + p.skill) * ind * sea * (land.snow[fishAt] > .5f ? .5f : 1) : 0;
+                float eh = (game != null && !youth && hunters < 5) ? .1f * Wildlife.Meat(game.species) / 4f * (.4f + p.skill) * (1 - .5f * Mathf.Clamp01(game.fear)) * Mathf.Clamp01(game.count / 12f) : 0;   // a few stragglers are not worth the walk
+                if (woodWorkers > 0 && !youth) { p.work = Work.Wood; p.site = b.camp + Jitter() * 25; woodWorkers--; continue; }
+                if (youth) { eg *= .5f; ef *= .5f; }
+                float m = Mathf.Max(eg, Mathf.Max(ef, eh)) * (.85f + R() * .3f);
+                if (m <= .05f) continue;
+                if (eh >= m * .95f && eh >= eg && eh >= ef) { p.work = Work.Hunt; p.quarry = game; hunters++; }
+                else if (ef >= eg) { p.work = Work.Fish; p.site = land.Center(fishAt) + new Vector2(R() - .5f, R() - .5f) * land.Cells; }
+                else { p.work = Work.Gather; p.site = land.Center(gatherAt) + new Vector2(R() - .5f, R() - .5f) * land.Cells * 1.5f; }
+            }
+            // --- the day's take
+            float gathered = 0, fished = 0, hunted = 0, sk = 0;
+            foreach (var p in workers)
+            {
+                float k = (.5f + p.skill) * ind * (p.age < 14 ? .5f : 1) * (.7f + .6f * R()) * (.35f + .65f * p.health);
+                switch (p.work)
+                {
+                    case Work.Gather: { float g = land.TakeAround(land.plantFood, gatherAt, GatherR, Mathf.Min(land.SumAround(land.plantFood, gatherAt, GatherR) * GatherFrac, 3.5f) * k); gathered += g; p.skill = Mathf.Min(1, p.skill + .0008f); break; }
+                    case Work.Fish: { float f = land.TakeAround(land.fish, fishAt, FishR, Mathf.Min(land.SumAround(land.fish, fishAt, FishR) * FishFrac, 3f) * k * sea); fished += f; p.skill = Mathf.Min(1, p.skill + .0008f); break; }
+                    case Work.Hunt: sk += p.skill; break;
+                    case Work.Wood: b.wood += 3.5f * k; break;
+                }
+            }
+            if (hunters > 0 && game != null && game.count > 0)
+            {
+                float pHit = 1 - Mathf.Pow(1 - .08f * (sk / hunters + .3f), hunters);   // most days the hunters come home empty-handed
+                pHit *= 1 - .5f * Mathf.Clamp01(game.fear);
+                if (R() < pHit)
+                {
+                    game.count--; hunted = Wildlife.Meat(game.species);
+                    game.fear = 1; game.fearFrom = b.camp; b.huntPressure += .35f;
+                    foreach (var p in workers) if (p.work == Work.Hunt) p.skill = Mathf.Min(1, p.skill + .004f);
+                }
+            }
+            brought = gathered + fished + hunted;
+            b.lastYield = workers.Count > 0 ? brought / workers.Count : 0;
+            b.food += brought;
+            // the hearth, and the chance it gets away in a dry summer
+            b.wood = Mathf.Max(0, b.wood - woodNeed);
+            if (phase > .3f && phase < .65f && sim.Climate.precip < .1f && R() < .0006f * (1 + 3 * sim.Climate.dryYear))
+            {
+                sim.Ignite(b.camp.x + (R() - .5f) * 30, b.camp.y + (R() - .5f) * 30, 2);
+                chronicle?.Invoke($"A campfire of the {b.name} got away in the dry grass");
+            }
+            Eat(b, winter);
+            Life(t, b, yrs, phase);
+            Explore(t, b, here);
+
+            // --- move camp when the land nearby is worked out, or with the season
+            if (day - b.lastEval >= 12)
+            {
+                b.lastEval = day;
+                float now = CampScore(t, b, here, winter) + .8f * t.T(Trait.Tradition);
+                int to = BestCamp(t, b, here, BlocksFor(9000 + 6000 * t.T(Trait.Curiosity)), BlocksFor(1200));
+                bool hungry = b.food < need * 6;
+                if (to >= 0 && CampScore(t, b, to, winter) > now + (hungry ? .3f : 1.1f) && day - b.campSince > 10) StartMove(b, to, day);
+            }
+            // --- a band grown too big splits; the new band camps a few kilometres away
+            if (b.Count > 42 && b.households.Count >= 6 && !b.moving)
+            {
+                int to = BestCamp(t, b, here, BlocksFor(12000), BlocksFor(3500));
+                if (to >= 0)
+                {
+                    var nb = new Band { tribe = t, campSince = day };
+                    int half = b.households.Count / 2;
+                    for (int k = 0; k < half; k++) { var h = b.households[b.households.Count - 1]; b.households.RemoveAt(b.households.Count - 1); nb.households.Add(h); }
+                    float share = b.food * half / (b.households.Count + half); b.food -= share; nb.food = share;
+                    nb.camp = b.camp; nb.name = BandName(t, nb, to);
+                    t.bands.Add(nb); StartMove(nb, to, day);
+                    chronicle?.Invoke($"The {b.name} split: {nb.Count} people left to make camp by {Names.Place(land, to).ToLowerInvariant()}");
+                }
+            }
+        }
+
+        int BestSpot(Tribe t, float[] f, int around, int r, out float stock)
+        {
+            int G = land.G, x0 = around % G, y0 = around / G, best = -1; float bs = 0; stock = 0;
+            for (int s = 0; s < 40; s++)
+            {
+                float a = R() * 6.283f, rr = R() * r;
+                int x = x0 + Mathf.RoundToInt(Mathf.Cos(a) * rr), y = y0 + Mathf.RoundToInt(Mathf.Sin(a) * rr);
+                if (!land.Inside(x, y)) continue;
+                int i = y * G + x; if (!t.known[i]) continue;
+                float v = f[i] / (1 + rr * .04f);
+                if (v > bs) { bs = v; best = i; stock = f[i]; }
+            }
+            return best;
+        }
+
+        void StartMove(Band b, int to, int day)
+        {
+            b.moving = true; b.moveDay = day; b.from = b.camp;
+            b.nextCamp = land.Center(to) + new Vector2(R() - .5f, R() - .5f) * land.Cells * .5f;
+            foreach (var p in b.People()) p.work = Work.Travel;
+        }
+
+        void Explore(Tribe t, Band b, int here)
+        {
+            Reveal(t, here, BlocksFor(2500));
+            // a scout now and then goes further, more often in a curious tribe
+            if (R() < .05f + .15f * t.T(Trait.Curiosity))
+            {
+                float a = R() * 6.283f, r = BlocksFor(3000) + R() * BlocksFor(9000);
+                int G = land.G, x = here % G + Mathf.RoundToInt(Mathf.Cos(a) * r), y = here / G + Mathf.RoundToInt(Mathf.Sin(a) * r);
+                if (land.Inside(x, y)) Reveal(t, y * G + x, BlocksFor(2000));
+            }
+        }
+
+        void Eat(Band b, bool winter)
+        {
+            float need = 0; foreach (var p in b.People()) need += p.Need;
+            b.food *= winter ? .998f : .994f;      // dried nuts and smoked meat keep; fresh food spoils
+            float ratio = need > 0 ? Mathf.Clamp01(b.food / need) : 1;
+            b.food = Mathf.Max(0, b.food - need);
+            bool cold = winter && b.wood <= .1f;
+            foreach (var p in b.People())
+            {
+                p.energy = Mathf.Clamp01(p.energy + (ratio - .97f) * .12f + (ratio >= 1 ? .03f : 0));
+                p.health = Mathf.Clamp01(p.health + (p.energy > .5f ? .01f : -(.5f - p.energy) * .05f) - (cold ? .01f : 0));
+            }
+        }
+
+        // ---------------------------------------------------------------- births, deaths, marriages
+        static float Hazard(float age)
+        {
+            // yearly chance of dying for well-fed foragers (high in infancy, low in youth, rising with age)
+            if (age < 1) return .18f; if (age < 5) return .035f; if (age < 15) return .008f;
+            if (age < 40) return .011f;
+            return .011f * Mathf.Exp(.085f * (age - 40));
+        }
+
+        void Life(Tribe t, Band b, float yrs, float phase)
+        {
+            foreach (var h in b.households.ToArray())
+            {
+                foreach (var p in h.members.ToArray())
+                {
+                    p.age += 1f / 365f;
+                    float hz = Hazard(p.age) + (p.energy < .3f ? (.3f - p.energy) * 6f : 0) + (p.health < .3f ? (.3f - p.health) * 4f : 0);
+                    if (R() < hz / 365f) { Die(p, h, p.energy < .3f); continue; }
+                    if (p.female && p.partner != null && p.partner.alive && p.age >= 16 && p.age < 45 && yrs - p.lastBirth > 2.2f)
+                    {
+                        float fert = Mathf.Clamp01((p.energy - .35f) * 2f) * Mathf.Clamp01(p.health * 1.3f);
+                        if (R() < fert / (365f * 1.1f))
+                        {
+                            var c = NewPerson(0, R() < .49f, h); c.mother = p; c.pos = p.pos; p.lastBirth = yrs; births++;
+                        }
+                    }
+                }
+                if (h.members.Count == 0) b.households.Remove(h);
+                else if (!h.members.Exists(m => m.age >= 14))
+                {
+                    // orphans are taken in by another family
+                    Household other = null; foreach (var o in b.households) if (o != h && o.members.Exists(m => m.age >= 16)) { other = o; break; }
+                    if (other != null) { foreach (var m in h.members) { m.home = other; other.members.Add(m); } h.members.Clear(); b.households.Remove(h); }
+                }
+            }
+            if (b.households.Count == 0) t.bands.Remove(b);
+        }
+
+        void Die(Person p, Household h, bool hunger)
+        {
+            p.alive = false; h.members.Remove(p); deaths++; if (hunger) starved++;
+            if (p.partner != null) { p.partner.partner = null; }
+        }
+
+        // Young adults pair up within the tribe, preferring someone from another band; a new household
+        // goes up in the husband's camp.
+        void Marriages()
+        {
+            foreach (var t in tribes)
+            {
+                var women = new List<Person>(); var men = new List<Person>();
+                foreach (var b in t.bands) foreach (var p in b.People())
+                    if (p.partner == null && p.age >= (p.female ? 16 : 18) && p.age < 45) (p.female ? women : men).Add(p);
+                foreach (var w in women)
+                {
+                    Person best = null; float bs = -1;
+                    foreach (var m in men)
+                    {
+                        if (m.partner != null || m.home == w.home || m.mother == w.mother && w.mother != null) continue;
+                        float s = 1 - Mathf.Abs(m.age - w.age - 3) / 20f + R() * .3f;
+                        if (s > bs) { bs = s; best = m; }
+                    }
+                    if (best == null || bs < .2f) continue;
+                    w.partner = best; best.partner = w;
+                    Band mb = BandOf(best), wb = BandOf(w);
+                    if (mb == null || wb == null) continue;
+                    var nh = new Household(); PlaceHut(mb, nh);
+                    best.home.members.Remove(best); w.home.members.Remove(w);
+                    if (best.home.members.Count == 0) mb.households.Remove(best.home);
+                    if (w.home.members.Count == 0) wb.households.Remove(w.home);
+                    best.home = nh; w.home = nh; nh.members.Add(best); nh.members.Add(w);
+                    mb.households.Add(nh);
+                    if (wb != mb) w.pos = mb.camp;
+                    w.lastBirth = Years - 1.2f;
+                }
+            }
+            foreach (var t in tribes) t.bands.RemoveAll(b => b.households.Count == 0);
+        }
+
+        Band BandOf(Person p) { foreach (var b in AllBands) if (b.households.Contains(p.home)) return b; return null; }
+
+        // ---------------------------------------------------------------- where everyone is right now
+        /// <summary>Move people through the day: out to work in the morning, back at dusk, around the fire at night.</summary>
+        public void Animate(float dayFrac, float dts, float day)
+        {
+            foreach (var b in AllBands)
+            {
+                foreach (var p in b.People())
+                {
+                    Vector2 home = b.camp + p.jitter, want = home;
+                    if (b.moving)
+                    {
+                        float k = Mathf.SmoothStep(0, 1, Mathf.Clamp01((dayFrac - .2f) / .6f));
+                        want = Vector2.Lerp(b.from, b.nextCamp, k) + p.jitter * 1.5f;
+                    }
+                    else if (p.work != Work.Camp)
+                    {
+                        Vector2 site = p.work == Work.Hunt && p.quarry != null ? p.quarry.pos + p.jitter * 3 : p.site + p.jitter;
+                        // out after dawn, at work through the day, home by dusk
+                        float go = Mathf.Clamp01((dayFrac - .26f) / .12f), back = Mathf.Clamp01((dayFrac - .7f) / .12f);
+                        want = Vector2.Lerp(home, site, Mathf.SmoothStep(0, 1, go) * (1 - Mathf.SmoothStep(0, 1, back)));
+                    }
+                    else if (p.Child && dayFrac > .3f && dayFrac < .75f)
+                        want = home + new Vector2(Mathf.Sin(dayFrac * 40 + p.id), Mathf.Cos(dayFrac * 33 + p.id * 1.7f)) * 6;
+                    var d = want - p.pos; float len = d.magnitude;
+                    float maxStep = 4000f / day * dts;   // fast enough to keep up with the time-lapse
+                    p.pos = len > maxStep ? p.pos + d / len * maxStep : want;
+                }
+            }
+        }
+    }
+}

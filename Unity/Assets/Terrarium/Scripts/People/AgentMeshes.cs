@@ -1,0 +1,123 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Terrarium
+{
+    /// <summary>
+    /// Small low-poly models for people, huts, animals and campfires, built from boxes and cones.
+    /// Units: 1 = the creature's size (a person's height, an animal's body length, a hut's height),
+    /// base at the origin, facing +z. uv.x is a brightness for the part; uv.y = 1 marks the accent part
+    /// (a person's face and hands, the glowing embers of a fire).
+    /// </summary>
+    public static class AgentMeshes
+    {
+        sealed class B
+        {
+            public readonly List<Vector3> v = new List<Vector3>(); public readonly List<Vector3> n = new List<Vector3>();
+            public readonly List<Vector2> uv = new List<Vector2>(); public readonly List<int> t = new List<int>();
+
+            public void Box(Vector3 c, Vector3 s, float tone, float accent = 0)
+            {
+                Vector3 h = s * .5f;
+                Vector3[] dirs = { Vector3.right, Vector3.left, Vector3.up, Vector3.down, Vector3.forward, Vector3.back };
+                foreach (var d in dirs)
+                {
+                    Vector3 a = d.y != 0 ? Vector3.right : Vector3.up, b = Vector3.Cross(d, a);
+                    int k = v.Count;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float sa = (i == 0 || i == 3) ? -1 : 1, sb = (i < 2) ? -1 : 1;
+                        var p = d + a * sa + b * sb;
+                        v.Add(c + Vector3.Scale(p, h)); n.Add(d); uv.Add(new Vector2(tone, accent));
+                    }
+                    t.Add(k); t.Add(k + 1); t.Add(k + 2); t.Add(k); t.Add(k + 2); t.Add(k + 3);
+                }
+            }
+
+            public void Cone(Vector3 baseC, float r, float h, int seg, float tone, float accent = 0)
+            {
+                for (int i = 0; i < seg; i++)
+                {
+                    float a0 = i * Mathf.PI * 2 / seg, a1 = (i + 1) * Mathf.PI * 2 / seg;
+                    var p0 = baseC + new Vector3(Mathf.Cos(a0) * r, 0, Mathf.Sin(a0) * r);
+                    var p1 = baseC + new Vector3(Mathf.Cos(a1) * r, 0, Mathf.Sin(a1) * r);
+                    var top = baseC + Vector3.up * h;
+                    var nn = Vector3.Cross(p1 - p0, top - p0).normalized; if (nn.y < 0) nn = -nn;
+                    int k = v.Count;
+                    v.Add(p0); v.Add(top); v.Add(p1);
+                    n.Add(nn); n.Add(nn); n.Add(nn);
+                    float tt = tone * (i % 2 == 0 ? 1 : .9f);
+                    uv.Add(new Vector2(tt, accent)); uv.Add(new Vector2(tt, accent)); uv.Add(new Vector2(tt, accent));
+                    t.Add(k); t.Add(k + 1); t.Add(k + 2);
+                }
+            }
+
+            public Mesh Make(string name)
+            {
+                var m = new Mesh { name = name };
+                m.SetVertices(v); m.SetNormals(n); m.SetUVs(0, uv); m.SetTriangles(t, 0);
+                m.bounds = new Bounds(new Vector3(0, .5f, 0), Vector3.one * 3);
+                m.UploadMeshData(true);
+                return m;
+            }
+        }
+
+        /// <summary>A standing person, 1 tall: legs, a tunic in the tribe's colour, arms, a head.</summary>
+        public static Mesh Person()
+        {
+            var b = new B();
+            b.Box(new Vector3(-.07f, .22f, 0), new Vector3(.1f, .44f, .12f), .55f);       // legs
+            b.Box(new Vector3(.07f, .22f, 0), new Vector3(.1f, .44f, .12f), .55f);
+            b.Box(new Vector3(0, .6f, 0), new Vector3(.3f, .36f, .18f), 1f);            // tunic
+            b.Box(new Vector3(-.2f, .58f, 0), new Vector3(.08f, .32f, .09f), .9f);       // arms
+            b.Box(new Vector3(.2f, .58f, 0), new Vector3(.08f, .32f, .09f), .9f);
+            b.Box(new Vector3(0, .88f, .01f), new Vector3(.17f, .2f, .18f), 1f, 1);       // head
+            b.Box(new Vector3(0, .97f, -.02f), new Vector3(.19f, .07f, .2f), .35f);      // hair
+            return b.Make("Person");
+        }
+
+        /// <summary>A hide tent on poles, 1 tall, with a dark doorway facing +z.</summary>
+        public static Mesh Hut()
+        {
+            var b = new B();
+            b.Cone(Vector3.zero, .48f, .92f, 9, .95f);
+            b.Box(new Vector3(0, .17f, .41f), new Vector3(.16f, .3f, .08f), .15f);         // doorway
+            b.Box(new Vector3(.03f, 1.0f, 0), new Vector3(.025f, .2f, .025f), .4f);          // pole tips
+            b.Box(new Vector3(-.03f, .98f, .02f), new Vector3(.025f, .16f, .025f), .4f);
+            return b.Make("Hut");
+        }
+
+        /// <summary>A four-legged animal, 1 long. neck and head raised for deer, lower for wolves.</summary>
+        public static Mesh Quadruped(float legH, float bodyH, float neck, bool horns)
+        {
+            var b = new B();
+            float by = legH + bodyH * .5f;
+            b.Box(new Vector3(0, by, 0), new Vector3(.24f, bodyH, .62f), 1f);                       // body
+            foreach (var x in new[] { -.08f, .08f })
+                foreach (var z in new[] { -.24f, .24f })
+                    b.Box(new Vector3(x, legH * .5f, z), new Vector3(.06f, legH, .07f), .7f);         // legs
+            b.Box(new Vector3(0, by + neck * .5f, .3f), new Vector3(.1f, neck + bodyH * .4f, .12f), .95f);  // neck
+            b.Box(new Vector3(0, by + neck + bodyH * .1f, .38f), new Vector3(.11f, .12f, .2f), .9f);        // head
+            b.Box(new Vector3(0, by + bodyH * .2f, -.33f), new Vector3(.06f, .07f, .12f), .8f);           // tail
+            if (horns)
+            {
+                b.Box(new Vector3(-.04f, by + neck + bodyH * .1f + .12f, .33f), new Vector3(.025f, .18f, .025f), .6f);
+                b.Box(new Vector3(.04f, by + neck + bodyH * .1f + .12f, .33f), new Vector3(.025f, .18f, .025f), .6f);
+            }
+            return b.Make("Animal");
+        }
+
+        /// <summary>A campfire: a ring of stones and glowing embers.</summary>
+        public static Mesh Fire()
+        {
+            var b = new B();
+            for (int i = 0; i < 7; i++)
+            {
+                float a = i * Mathf.PI * 2 / 7;
+                b.Box(new Vector3(Mathf.Cos(a) * .45f, .08f, Mathf.Sin(a) * .45f), new Vector3(.18f, .16f, .18f), .5f);
+            }
+            b.Cone(new Vector3(0, .02f, 0), .28f, .7f, 5, 1f, 1);
+            return b.Make("Campfire");
+        }
+    }
+}
