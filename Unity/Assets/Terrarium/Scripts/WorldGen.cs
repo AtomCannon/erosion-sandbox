@@ -178,7 +178,7 @@ namespace Terrarium
                     float near = Sm(.0f, .3f, gran) * Sm(1.001f, .8f, gran); // hydrothermal zone around the pluton, not its core
                     float cuV = Vein(nCu, veinF) * aureole * (.5f + .5f * Sm(-.2f, .3f, nCu.Fbm(u * 3, v * 3, 2)));
                     float snV = Vein(nSn, veinF * 1.2f) * margin;
-                    float auV = Sm(.978f, .995f, 1 - Math.Abs(nAu.N(wu * veinF * 1.4f, wv * veinF * 1.4f))) * near * Sm(.26f, .42f, nAuP.Fbm(u * 2.5f, v * 2.5f, 3));
+                    float auV = Sm(.978f, .995f, 1 - Math.Abs(nAu.N(wu * veinF * 1.4f, wv * veinF * 1.4f))) * near * Sm(.21f, .40f, nAuP.Fbm(u * 2.5f, v * 2.5f, 3));
                     float fl = Sm(.55f, .7f, nFl.N(u * N / 7f, v * N / 7f));
                     st.G2[c] = cuV; st.G2[c + 1] = snV; st.G2[c + 2] = auV; st.G2[c + 3] = fl;
                     if (auV > .05f) lau++; if (cuV > .05f) lcu++; if (snV > .05f) lsn++;

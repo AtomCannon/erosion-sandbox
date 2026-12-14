@@ -3,14 +3,17 @@
 #include "TerrariumGeo.hlsl"
 
 // Global state set by TerrariumSim each frame (Shader.SetGlobal*).
-Texture2D<float4> _TL1, _TL2, _TW, _TS, _TD, _TP, _TG1, _TG2;
+Texture2D<float4> _TL1, _TL2, _TW, _TS, _TD, _TP, _TG1, _TG2, _TV;
 SamplerState sampler_linear_clamp;
 int _TN;
 float _TSea, _TTide, _TWave, _TT, _TRT, _TLight, _TCloud, _TFlash, _TVEX;
 float3 _TSun, _TGrass, _TView;   // _TView points from the scene toward the camera
 float4 _TBrush;   // world x, z, radius, visible
 float _TMaxY;     // world height above every peak (shadow march stops there)
-float _TGeoView;  // 1 = prospector's map: bedrock and ore bodies in flat colours
+float _TGeoView;
+float4 _TLeaf;    // broadleaf foliage colour (rgb) and how much is on the trees (a)
+float _TAutumn;
+float _TTrees;    // 1 when trees are drawn as models; otherwise the terrain paints the canopy   // 0..1 how far autumn colours have turned  // 1 = prospector's map: bedrock and ore bodies in flat colours
 
 // Per-draw (MaterialPropertyBlock): chunk origin in cells and vertex step.
 float4 _Chunk;    // origin x, origin z, step, unused

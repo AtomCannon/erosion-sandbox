@@ -4,6 +4,7 @@
 // W = depth, vx, vz, foam. S = fine, sand, gravel suspended, ice. F = outflow flux (W, E, N, S).
 // P = heavy minerals: gold and tin carried by the water, gold and tin lying in the bed (placers).
 // G1, G2 = static bedrock geology and ore bodies (see TerrariumGeo.hlsl).
+// V = plant cover: grass, shrubs, broadleaf trees, conifers (0..1 each). L2.y holds their combined root hold.
 #pragma kernel Flux
 #pragma kernel Water
 #pragma kernel Erode
@@ -12,10 +13,12 @@
 #pragma kernel Derive
 #pragma kernel Eco
 #pragma kernel Heights
+#pragma kernel EcoInit
 
 #include "TerrariumGeo.hlsl"
 
 int N;
+float uTMean;          // climate's mean annual temperature at sea level
 float uT, uSea, uTide, uWave, uDt, uTemp, uPrecip, uEvap, uKc, uEro, uGrow, uK, uLapse, uRelief, uOro;
 float4 uEdge;          // north, east, south, west: 0 wall, 1 open, 2 sea
 float4 uSrc[8];        // x, z, radius, rate (negative = drain)
@@ -26,8 +29,8 @@ int uEcoStep;
 
 Texture2D<float4> L1, L2, W, S, F;
 Texture2D<float2> Hs;          // terrain height, water surface (refreshed after every step)
-Texture2D<float4> P, G1, G2;
-RWTexture2D<float4> RWF, oL1, oL2, oW, oS, oD, oE, oE2, oP;
+Texture2D<float4> P, G1, G2, V;
+RWTexture2D<float4> RWF, oL1, oL2, oW, oS, oD, oE, oE2, oE3, oP, oV;
 RWTexture2D<float2> oHs;
 
 bool inside(int2 p) { return p.x >= 0 && p.y >= 0 && p.x < N && p.y < N; }
@@ -162,6 +165,73 @@ void Water(uint3 id : SV_DispatchThreadID)
     oP[p] = float4(max(heavy, float2(0, 0)), P0.zw);
 }
 
+// ---------------------------------------------------------------- plants
+// Four kinds of cover, each with its own needs. Mean annual temperature falls with height, so the
+// land sorts itself into belts: broadleaf woods in the warm lowlands, conifers higher up, then alpine
+// grass and bare rock. Wet, deep soils (silt, clay) carry the best woods; gravel and rock carry
+// scrub and pines. Plants spread from their neighbours, so forests creep outward over the years.
+static const float SoilWater[5] = { 0.15, 0.75, 0.35, 0.45, 0.85 };   // rock, clay, gravel, sand, silt
+static const float SoilFert[5]  = { 0.15, 0.80, 0.50, 0.55, 1.00 };
+float coverOf(float4 v) { return saturate(v.x * 0.75 + v.y * 0.9 + v.z + v.w); }
+float tMeanAt(float h) { return uTMean - uLapse * (h - uSea); }
+float4 suitability(int ti, float tm, float h, float sl, float moist)
+{
+    float rock = ti == 0 ? 1 : 0;
+    float flat = 1 - smoothstep(0.55, 1.2, sl);
+    float g = lerp(1, 0.08, rock) * smoothstep(-7, -2, tm) * smoothstep(0.05, 0.3, moist) * flat;
+    float s = lerp(1, 0.25, rock) * smoothstep(-4, 0, tm) * smoothstep(0.2, 0.45, moist) * (1 - smoothstep(0.7, 1.3, sl)) * 0.85;
+    float b = (0.4 + 0.6 * SoilFert[ti]) * smoothstep(4, 9, tm) * smoothstep(0.22, 0.45, moist) * (1 - smoothstep(0.45, 0.9, sl));
+    float c = (ti == 0 ? 0.35 : ti == 2 ? 0.9 : 1) * smoothstep(-1.5, 2, tm) * smoothstep(14, 8, tm) * smoothstep(0.2, 0.45, moist) * (1 - smoothstep(0.55, 1.1, sl));   // treeline
+    float coast = smoothstep(uSea + 0.3, uSea + 1.5, h);                // salt and storm surge keep trees back from the shore
+    return float4(g * smoothstep(uSea + 0.1, uSea + 0.4, h), s * coast, b * coast, c * coast);
+}
+float moistureAt(int ti, float sl, float wet, float riparian, float h)
+{
+    return saturate(SoilWater[ti] - 0.2 * saturate(sl) + 0.3 * wet + 0.35 * riparian + 0.15 * uOro * saturate((h - uSea) / uRelief));
+}
+float4 crowd(float4 v)   // room left for each kind under the others' shade
+{
+    float t = v.z + v.w;
+    return saturate(float4(1 - 0.75 * t - 0.3 * v.y, 1 - 0.65 * t, 1 - v.w, 1 - v.z));
+}
+float vhash(float2 q) { return frac(sin(dot(q, float2(127.1, 311.7))) * 43758.5453); }
+float vnoise(float2 q)
+{
+    float2 i = floor(q), f = frac(q); f = f * f * (3 - 2 * f);
+    return lerp(lerp(vhash(i), vhash(i + float2(1, 0)), f.x), lerp(vhash(i + float2(0, 1)), vhash(i + 1), f.x), f.y);
+}
+float vfbm(float2 q) { return vnoise(q) * 0.55 + vnoise(q * 2.3 + 5.1) * 0.3 + vnoise(q * 5.7 + 9.3) * 0.15; }
+
+// A mature landscape to start from: each kind at its local capacity, broken into patches and glades.
+[numthreads(8, 8, 1)]
+void EcoInit(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = int2(id.xy);
+    if (!inside(p)) return;
+    float4 a = L1[p], b = L2[p];
+    float m[5] = { a.x, a.y, a.z, a.w, b.x };
+    float h = m[0] + m[1] + m[2] + m[3] + m[4];
+    int ti = 0;
+    for (int i = 4; i >= 1; i--) { if (m[i] > 0.001) { ti = i; break; } }
+    float hl = Hs[cl(p + int2(-1, 0))].x, hr = Hs[cl(p + int2(1, 0))].x, hu = Hs[cl(p + int2(0, -1))].x, hd = Hs[cl(p + int2(0, 1))].x;
+    float sl = min(length(float2(hr - hl, hd - hu)) * 0.5, 2);
+    float d = W[p].x;
+    float rip = 0;
+    for (int j = -3; j <= 3; j += 3) for (int k = -3; k <= 3; k += 3) rip = max(rip, step(0.02, W[cl(p + int2(k, j))].x));
+    float4 su = suitability(ti, tMeanAt(h), h, sl, moistureAt(ti, sl, 0, rip, h));
+    float2 q = float2(p) / max(N / 512.0, 1);
+    float pb = smoothstep(0.38, 0.62, vfbm(q * 0.012 + 3.7)), pc = smoothstep(0.35, 0.6, vfbm(q * 0.015 + 11.2));
+    float glade = smoothstep(0.25, 0.45, vfbm(q * 0.05 + 21.4));
+    float4 v;
+    v.z = su.z * pb * glade * 0.95;
+    v.w = su.w * pc * glade * (1 - v.z) * 0.95;
+    v.y = su.y * (1 - 0.65 * (v.z + v.w)) * smoothstep(0.3, 0.7, vfbm(q * 0.03 + 7.7));
+    v.x = su.x * saturate(1 - 0.75 * (v.z + v.w) - 0.3 * v.y);
+    if (d > 0.04) v = 0;
+    oV[p] = v;
+    oL2[p] = float4(b.x, coverOf(v), b.z, b.w);
+}
+
 // ---------------------------------------------------------------- erosion and deposition
 static const float KE[5] = { 0.003, 0.05, 0.22, 1.0, 0.85 };  // erodibility per layer
 static const float VC[5] = { 2.6, 0.95, 1.05, 0.3, 0.2 };     // critical speed to start eroding
@@ -229,12 +299,7 @@ void Erode(uint3 id : SV_DispatchThreadID)
         }
     }
     float h = m[0] + m[1] + m[2] + m[3] + m[4];
-    float nv = (L2[cl(p + int2(1, 0))].y + L2[cl(p + int2(-1, 0))].y + L2[cl(p + int2(0, 1))].y + L2[cl(p + int2(0, -1))].y) * 0.25;
     wet = d > 0.015 ? 1 : max(0, wet - uDt * 0.025);
-    if (d < 0.015 && wet < 0.3 && ti >= 1 && sl < 0.9 && h > uSea + 0.35)
-        veg += uGrow * uDt * (0.00003 + nv * 0.0025) * (1 - veg) * (ti == 2 ? 0.35 : 1);
-    if (d > 0.04) veg -= uDt * 0.05 * min(d, 1);
-    veg -= (er + dep) * 10;
     // Snowpack: builds up wherever it is below freezing, more on high ground; melt runs off as water
     // from the same cell, so mountain snow feeds the rivers in spring.
     float sn = b.w, tl = tLocal(h0), dw = d;
@@ -246,13 +311,37 @@ void Erode(uint3 id : SV_DispatchThreadID)
         if (dw < 0.02) sn += fall; else dw += fall;   // snow falling on open water becomes water
     }
     if (dw > 0.05 && sn > 0) { dw += sn; sn = 0; }    // flooded snow melts into the flow
-    veg = saturate(veg);
+    // Plants
+    float4 v = V[p];
+    float cov0 = coverOf(v);
+    if (veg < cov0 - 0.02) v *= veg / max(cov0, 1e-4);              // cleared by a tool or a slide
+    else if (veg > cov0 + 0.02) v.x = min(1, v.x + (veg - cov0));  // planted
+    float4 nV = (V[cl(p + int2(1, 0))] + V[cl(p + int2(-1, 0))] + V[cl(p + int2(0, 1))] + V[cl(p + int2(0, -1))]) * 0.25;
+    float rip = max(max(L2[cl(p + int2(2, 0))].z, L2[cl(p + int2(-2, 0))].z), max(L2[cl(p + int2(0, 2))].z, L2[cl(p + int2(0, -2))].z));
+    float4 su = suitability(ti, tMeanAt(h), h, sl, moistureAt(ti, sl, wet, rip, h));
+    float4 target = su * crowd(v);
+    static const float4 RATE = float4(1.0 / 150, 1.0 / 700, 1.0 / 3200, 1.0 / 4200);   // per simulated second
+    float season = smoothstep(2, 10, tl) * (sn > 0.01 ? 0 : 1);
+    float4 seedF = saturate((v + nV) * 4 + 0.006);
+    float4 grow = max(target - v, 0) * RATE * uGrow * season * seedF;
+    float4 decline = max(v - target, 0) * RATE * 0.35;
+    v += uDt * (grow - decline);
+    // Disturbance: floods drown grass quickly and trees slowly, fast water rips trees out,
+    // and fresh scour or burial strips the ground.
+    v.xy -= uDt * 0.05 * min(d, 1) * step(0.04, d);
+    v.zw -= uDt * (0.004 * saturate(d - 0.3) + 0.03 * saturate(sp - 2.2) * step(0.2, d));
+    v.xy -= (er + dep) * 10;
+    v.zw -= (er + dep) * 2.5;
+    v = saturate(v);
+    veg = coverOf(v);
     oL1[p] = float4(m[0], m[1], m[2], m[3]);
     oL2[p] = float4(m[4], veg, wet, sn);
     oS[p] = float4(sc[0], sc[1], sc[2], Sv.w);
     oW[p] = float4(dw, w.yzw);
     oP[p] = float4(susp, bed);
+    oV[p] = v;
 }
+
 
 // ---------------------------------------------------------------- thermal slumping
 static const float TANR[5] = { 99, 1.5, 0.85, 0.68, 0.45 };   // angle of repose (tan) per layer
@@ -333,6 +422,7 @@ void Brush(uint3 id : SV_DispatchThreadID)
         else if (uMode == 6) b.y = min(1, b.y + amt * 0.5);
         else if (uMode == 7) b.y = max(0, b.y - amt);
     }
+    if (uMode <= 2) b.y *= 1 - saturate(amt * 4);   // digging, dumping and smoothing tear up the plants
     oL1[p] = float4(m[0], m[1], m[2], m[3]);
     oL2[p] = float4(m[4], b.yzw);
     oW[p] = w;
@@ -357,14 +447,14 @@ void Eco(uint3 id : SV_DispatchThreadID)
     int G = N / uEcoStep;
     int2 g = int2(id.xy);
     if (g.x >= G || g.y >= G) return;
-    float hs = 0, ds = 0, vs = 0, ts = 0; float cover = 0; int cnt = 0;
+    float hs = 0, ds = 0, vs = 0, ts = 0; float cover = 0; int cnt = 0; float4 pl = 0;
     int stride = max(1, uEcoStep / 2);
     for (int j = 0; j < uEcoStep; j += stride)
         for (int i = 0; i < uEcoStep; i += stride)
         {
             int2 p = g * uEcoStep + int2(i, j);
             float4 a = L1[p], b = L2[p], w = W[p], s = S[p];
-            hs += a.x + a.y + a.z + a.w + b.x; ds += w.x; vs += b.y;
+            hs += a.x + a.y + a.z + a.w + b.x; ds += w.x; vs += b.y; pl += V[p];
             ts += (s.x + s.y * 0.45 + s.z * 0.15) / max(w.x, 0.08);
             cover = max(cover, max(b.w * 25, s.w));
             cnt++;
@@ -374,6 +464,7 @@ void Eco(uint3 id : SV_DispatchThreadID)
     int ti = 0; if (b.x > 0.01) ti = 4; else if (a.w > 0.01) ti = 3; else if (a.z > 0.01) ti = 2; else if (a.y > 0.01) ti = 1;
     float d = ds / cnt;
     oE[g] = float4(hs / cnt, d, d > 0.05 ? ts / cnt : vs / cnt, ti + min(0.99, cover));
+    oE3[g] = pl / cnt;
     // what a person standing here could see: bedrock type, an exposed ore body, gold glinting in the gravel
     float4 g1 = G1[c], g2 = G2[c];
     float bf; int band = rockBand(a.x, g1, bf);

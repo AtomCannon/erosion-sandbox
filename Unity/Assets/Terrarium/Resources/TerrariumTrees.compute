@@ -1,0 +1,58 @@
+// Places trees from the plant-cover texture. Runs a few times a second, not every frame: it walks a
+// grid of candidate spots, and a spot grows a tree when a fixed random draw falls under the local
+// broadleaf or conifer cover. So woods thicken, thin and creep as the simulation changes the cover,
+// while each surviving tree keeps its place. Lighting that costs a lot (the cast-shadow march) is
+// done here once per tree instead of once per vertex.
+#pragma kernel Place
+
+struct Tree { float4 pos; float4 info; };   // pos = x, y, z, size. info = rotation, shade, snow, hash
+AppendStructuredBuffer<Tree> Broadleaf, Conifer;
+
+Texture2D<float4> V, D, L2;
+SamplerState sampler_linear_clamp;
+int N, Spacing, PerRow;
+float VEX;
+float3 Sun;
+
+float hash(float2 p) { p = frac(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return frac(p.x * p.y); }
+
+float shade(float3 p)
+{
+    float s = 1, t = 0.5;
+    [loop] for (int i = 0; i < 24; i++)
+    {
+        float3 q = p + Sun * t;
+        float2 uv = (q.xz + N * 0.5 + 0.5) / N;
+        if (uv.x < 0 || uv.y < 0 || uv.x > 1 || uv.y > 1) break;
+        float h = D.SampleLevel(sampler_linear_clamp, uv, 0).x * VEX;
+        s = min(s, saturate((q.y - h) / (0.2 * t) + 0.25));
+        if (s < 0.02) break;
+        t += 0.8 + t * 0.16;
+    }
+    return s;
+}
+
+[numthreads(8, 8, 1)]
+void Place(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= PerRow || (int)id.y >= PerRow) return;
+    float2 key = float2(id.xy) * Spacing;
+    float h1 = hash(key * 0.731 + 1.3), h2 = hash(key * 1.37 + 7.1), h3 = hash(key * 0.917 + 3.7), h4 = hash(key * 2.11 + 9.9);
+    float2 cell = key + (0.1 + 0.8 * float2(h1, h2)) * Spacing;
+    if (cell.x >= N - 2 || cell.y >= N - 2) return;
+    float2 uv = (cell + 0.5) / N;
+    float4 pv = V.SampleLevel(sampler_linear_clamp, uv, 0);
+    float pb = saturate(pv.z * 1.4), pt = saturate((pv.z + pv.w) * 1.4);   // a wood at full cover is a closed canopy
+    bool broad = h3 < pb;
+    if (!broad && h3 >= pt) return;
+    float4 dd = D.SampleLevel(sampler_linear_clamp, uv, 0);
+    if (dd.y - dd.x > 0.8) return;                       // standing in deep water
+    float dens = broad ? pv.z : pv.w;
+    Tree t;
+    float size = (0.7 + 0.6 * h4) * (0.55 + 0.45 * saturate(dens * 1.6));
+    float3 base = float3(cell.x - N * 0.5, dd.x * VEX - 0.3, cell.y - N * 0.5);
+    t.pos = float4(base, size);
+    float snow = smoothstep(0.003, 0.03, L2.SampleLevel(sampler_linear_clamp, uv, 0).w);
+    t.info = float4(h1 * 6.2831853, shade(base + float3(0, 3.5 * size, 0)), snow, h2);
+    if (broad) Broadleaf.Append(t); else Conifer.Append(t);
+}

@@ -16,10 +16,15 @@ namespace Terrarium
         [Tooltip("Higher values use coarser meshes (faster). 1 = about one vertex per pixel.")]
         [Range(0.5f, 4f)] public float lodBias = 1.25f;
         [Range(1000, 30000)] public int rainStreaks = 14000;
+        public bool drawTrees = true;
         public Camera viewCamera;
 
         TerrariumSim sim;
-        Material terrainMat, waterMat, skirtEarth, skirtWater, rainMat;
+        Material terrainMat, waterMat, skirtEarth, skirtWater, rainMat, broadleafMat, coniferMat;
+        Mesh broadleafMesh, coniferMesh;
+        MaterialPropertyBlock treeProps, treePropsC;
+        TreePlacer trees;
+        public int TreeCount => trees != null ? trees.LastCount : 0;
         readonly Dictionary<int, Mesh> chunkMeshes = new Dictionary<int, Mesh>();
         Mesh skirtMesh, rainMesh;
         MaterialPropertyBlock mpb;
@@ -37,6 +42,10 @@ namespace Terrarium
             rainMat = new Material(Resources.Load<Shader>("TerrariumRain"));
             mpb = new MaterialPropertyBlock();
             rainMesh = BuildRain(rainStreaks);
+            broadleafMat = new Material(Resources.Load<Shader>("TerrariumTree")); broadleafMat.SetFloat("_Kind", 0);
+            coniferMat = new Material(broadleafMat); coniferMat.SetFloat("_Kind", 1);
+            broadleafMesh = TreeMeshes.Broadleaf(); coniferMesh = TreeMeshes.Conifer();
+            treeProps = new MaterialPropertyBlock(); treePropsC = new MaterialPropertyBlock();
         }
 
         void OnDisable()
@@ -45,6 +54,8 @@ namespace Terrarium
             chunkMeshes.Clear();
             if (skirtMesh) Destroy(skirtMesh);
             if (rainMesh) Destroy(rainMesh);
+            if (broadleafMesh) Destroy(broadleafMesh); if (coniferMesh) Destroy(coniferMesh);
+            trees?.Dispose(); trees = null;
             builtFor = -1;
         }
 
@@ -56,6 +67,8 @@ namespace Terrarium
             chunk = Mathf.Max(64, N / 16);
             if (skirtMesh) Destroy(skirtMesh);
             skirtMesh = BuildSkirt(N);
+            trees?.Dispose();
+            trees = new TreePlacer(sim, broadleafMesh, coniferMesh);
             builtFor = N;
         }
 
@@ -114,6 +127,17 @@ namespace Terrarium
             return m;
         }
 
+        // Broadleaf trees leaf out in spring, turn in autumn and stand bare through winter.
+        void SetSeasonGlobals()
+        {
+            var cl = sim.Climate; float ph = cl.Phase;
+            float leaf = Mathf.Clamp01(Mathf.InverseLerp(.03f, .17f, ph)) * (1 - Mathf.Clamp01(Mathf.InverseLerp(.66f, .79f, ph)));
+            float autumn = Mathf.Clamp01(Mathf.InverseLerp(.50f, .65f, ph));
+            var green = Color.Lerp(new Color(.46f, .63f, .24f), new Color(.24f, .42f, .16f), Mathf.Clamp01(Mathf.InverseLerp(.12f, .3f, ph)));
+            Shader.SetGlobalVector("_TLeaf", new Vector4(green.r, green.g, green.b, leaf));
+            Shader.SetGlobalFloat("_TAutumn", autumn);
+        }
+
         static Mesh BuildRain(int count)
         {
             var v = new Vector3[count * 4]; var uv = new Vector2[count * 4]; var rw = new Vector2[count * 4]; var idx = new int[count * 6];
@@ -157,6 +181,7 @@ namespace Terrarium
             var planes = GeometryUtility.CalculateFrustumPlanes(cam);
             var rpT = new RenderParams(terrainMat) { matProps = mpb, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false };
             var rpW = new RenderParams(waterMat) { matProps = mpb, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false };
+            SetSeasonGlobals();
             int calls = 0, minStep = 999;
             for (int cz = 0; cz < nc; cz++)
                 for (int cx = 0; cx < nc; cx++)
@@ -174,7 +199,21 @@ namespace Terrarium
                     Graphics.RenderMesh(rpT, mesh, 0, Matrix4x4.identity);
                     Graphics.RenderMesh(rpW, mesh, 0, Matrix4x4.identity);
                     calls += 2;
+
                 }
+            // Trees: only once they would be more than a couple of pixels tall.
+            bool treesOn = drawTrees && minStep <= 4 && trees != null;
+            Shader.SetGlobalFloat("_TTrees", treesOn ? 1 : 0);
+            if (treesOn)
+            {
+                trees.Update(Time.unscaledDeltaTime);
+                var wb = new Bounds(Vector3.up * 60 * VEX, new Vector3(N + 20, 300 * VEX, N + 20));
+                treeProps.SetBuffer("_Trees", trees.Broadleaf);
+                Graphics.RenderMeshIndirect(new RenderParams(broadleafMat) { matProps = treeProps, worldBounds = wb, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, broadleafMesh, trees.BroadleafArgs);
+                treePropsC.SetBuffer("_Trees", trees.Conifer);
+                Graphics.RenderMeshIndirect(new RenderParams(coniferMat) { matProps = treePropsC, worldBounds = wb, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, coniferMesh, trees.ConiferArgs);
+                calls += 2;
+            }
             LastDrawCalls = calls; LastStep = minStep == 999 ? 0 : minStep;
 
             var sb = new Bounds(Vector3.up * 60 * VEX, new Vector3(N + 2, 300 * VEX, N + 2));

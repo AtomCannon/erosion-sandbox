@@ -76,9 +76,23 @@ Shader "Terrarium/Terrain"
                 float3 sand = float3(0.92, 0.80, 0.60) * (0.92 + 0.12 * nz);
                 float3 silt = float3(0.68, 0.58, 0.43) * (0.9 + 0.15 * nz);
                 float3 col = rock * i.mat.x + clay * i.mat.y + grav * i.mat.z + sand * i.mat.w + silt * i.misc.x;
-                float veg = i.info.x;
-                col = lerp(col, _TGrass * (0.75 + 0.45 * nz), smoothstep(0.04, 0.5, veg) * 0.93);
-                col *= 1 - smoothstep(0.3, 1, veg) * 0.25;
+                // plants: meadow, scrub, and the litter and shade under woods
+                float4 pv = _TV.SampleLevel(sampler_linear_clamp, guv, 0);
+                col = lerp(col, _TGrass * (0.75 + 0.45 * nz), smoothstep(0.04, 0.5, pv.x) * 0.93);
+                float shrubN = smoothstep(0.4, 0.7, tnoise(xz * 1.3) * 0.55 + n3 * 0.25 + pv.y * 0.6);
+                col = lerp(col, lerp(float3(0.27, 0.33, 0.18), _TGrass * 0.6, 0.3) * (0.8 + 0.35 * n2), saturate(pv.y * 1.3) * shrubN);
+                float tw = saturate((pv.z + pv.w) * 1.1);
+                float3 litter = lerp(float3(0.33, 0.27, 0.17), float3(0.25, 0.22, 0.16), pv.w / (pv.z + pv.w + 1e-3)) * (0.8 + 0.35 * nz);
+                if (_TTrees > 0.5) { col = lerp(col, litter, smoothstep(0.1, 0.7, tw) * 0.8); col *= 1 - tw * 0.35; }
+                else
+                {
+                    // seen from far off, a wood is its canopy
+                    float3 bare = float3(0.36, 0.31, 0.27);
+                    float3 broad = lerp(bare, lerp(_TLeaf.rgb, float3(0.78, 0.48, 0.16), _TAutumn * 0.8), saturate(_TLeaf.a * 1.3));
+                    float3 canopy = lerp(broad, float3(0.15, 0.25, 0.17), pv.w / (pv.z + pv.w + 1e-3)) * (0.8 + 0.3 * n2);
+                    canopy = lerp(canopy, float3(0.88, 0.9, 0.93), smoothstep(0.001, 0.025, i.misc.w) * 0.6);
+                    col = lerp(col, canopy, smoothstep(0.05, 0.6, tw) * 0.92);
+                }
                 col *= lerp(1, 0.66, saturate(i.info.y));
                 float hh = i.misc.z;
                 col *= lerp(0.8, 1, smoothstep(_TSea + _TTide - 0.2, _TSea + _TTide + 1.6, hh)) * (0.94 + 0.1 * smoothstep(_TSea + 3, _TSea + 9, hh));

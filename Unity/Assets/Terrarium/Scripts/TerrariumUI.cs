@@ -176,7 +176,16 @@ namespace Terrarium
             int ore = Mathf.RoundToInt(e2.y);
             if (ore > 0) lines.Add(Ores[Mathf.Clamp(ore, 0, 6)] + (e2.z > .5f ? " (rich)" : ""));
             if (e2.w > .01f) lines.Add("Specks of gold in the river gravel");
-            if (e.y <= .05f && e.z > .3f) lines.Add("Grass and plants");
+            if (e.y <= .05f)
+            {
+                var pl = sim.PlantsAt(hit.x, hit.z);
+                float trees = pl.z + pl.w;
+                if (trees > .45f) lines.Add((pl.z > pl.w * 2 ? "Broadleaf woodland" : pl.w > pl.z * 2 ? "Conifer forest" : "Mixed woodland") + (trees > .8f ? ", dense" : ""));
+                else if (trees > .12f) lines.Add("Scattered " + (pl.z > pl.w ? "broadleaf trees" : "pines") + (pl.y > .3f ? " and scrub" : ""));
+                else if (pl.y > .35f) lines.Add("Scrub and bushes");
+                else if (pl.x > .4f) lines.Add(hit.y - sim.seaLevel > sim.Relief * .7f ? "Alpine meadow" : "Grassland");
+                else if (pl.x > .1f) lines.Add("Thin grass");
+            }
             float h = 22 + lines.Count * 20;
             var r = new Rect(12, Screen.height / UiScale - h - 12, 330, h);
             GUI.Box(r, GUIContent.none, box);
