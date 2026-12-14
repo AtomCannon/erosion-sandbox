@@ -9,6 +9,8 @@ namespace Terrarium
     {
         public float yearLength = 2400f;      // simulated seconds per year
         public bool auto = true;
+        [Tooltip("Yearly mean temperature at sea level. Winters at the shore reach about mean - 10.")]
+        public float meanTemp = 12f;
         public float temp = 12, precip, cloud, wave, flash, light = 1, grow = 1;
         public Weather state = Weather.Clear;
         public Color grass = new Color(.42f, .52f, .24f);
@@ -60,7 +62,7 @@ namespace Terrarium
             float tp = new[] { 0, 0, .0004f, .0011f }[s], tc = new[] { 0, .5f, .8f, 1 }[s], tw = new[] { 0, .03f, .1f, .38f }[s], tt = new[] { 0, -1, -2.5f, -4 }[s];
             float k = 1 - Mathf.Exp(-dts / 10);
             precip += (tp - precip) * k; cloud += (tc - cloud) * k; wave += (tw - wave) * k; tOff += (tt - tOff) * k;
-            temp = 9 + 14 * Mathf.Cos(2 * Mathf.PI * (Phase - .375f)) + tOff;
+            temp = meanTemp + 10 * Mathf.Cos(2 * Mathf.PI * (Phase - .375f)) + tOff;
             light = 1 - .42f * cloud;
             grow = Noise.Sm(2, 14, temp);
             if (state == Weather.Storm && precip > .0006f && Random.value < dts * .05f) flash = 1;

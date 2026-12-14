@@ -31,7 +31,7 @@ Shader "Terrarium/Terrain"
                 int2 p = int2(cell);
                 float4 a = tload(_TL1, p), b = tload(_TL2, p);
                 float d = tload(_TW, p).x;
-                float h = a.x + a.y + a.z + a.w + b.x;
+                float h = a.x + a.y + a.z + a.w + b.x + b.w * 4.0;   // snowpack drawn with thickness
                 int s = (int)stp;
                 o.nor = normalize(float3((H(p - int2(s, 0)) - H(p + int2(s, 0))) * _TVEX / stp, 2,
                                          (H(p - int2(0, s)) - H(p + int2(0, s))) * _TVEX / stp));

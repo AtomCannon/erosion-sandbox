@@ -104,14 +104,14 @@ namespace Terrarium
 
             // ---- status bar
             var cl = sim.Climate;
-            string status = $"Year {cl.Year}   {cl.SeasonName}   {Mathf.RoundToInt(cl.temp)}°C   {cl.WeatherName}   " +
+            string status = $"Year {cl.Year}   {cl.SeasonName}   {Mathf.RoundToInt(cl.temp)}°C (peaks {Mathf.RoundToInt(cl.temp - 16)}°C)   {cl.WeatherName}   " +
                             (sim.paused ? "Paused" : sim.StepsThisFrame < sim.stepsPerFrame ? $"{sim.StepsThisFrame}x (of {sim.stepsPerFrame})" : $"{sim.stepsPerFrame}x") + $"   {Mathf.RoundToInt(fps)} fps";
-            hud = new Rect(W / 2 - 260, 10, 520, 34);
+            hud = new Rect(W / 2 - 320, 10, 640, 34);
             GUI.Box(hud, GUIContent.none, box);
             GUI.Label(new Rect(hud.x + 14, hud.y + 7, hud.width - 28, 22), status, label);
 
             // ---- control panel
-            panel = new Rect(12, 12, 280, 600);
+            panel = new Rect(12, 12, 280, 650);
             GUILayout.BeginArea(panel, box);
             GUILayout.Label("Terrarium", head);
             GUILayout.Label("Set the conditions and watch. Press H to hide this.", small);
@@ -136,6 +136,7 @@ namespace Terrarium
             sim.stepsPerFrame = Mathf.RoundToInt(GUILayout.HorizontalSlider(sim.stepsPerFrame, 1, 48));
             GUILayout.EndHorizontal();
             cl.auto = GUILayout.Toggle(cl.auto, " Seasonal weather");
+            Slider($"Climate {Mathf.RoundToInt(cl.meanTemp)}°C", ref cl.meanTemp, 0, 22);
             Slider("Extra rain", ref sim.extraRain, 0, 1);
             Slider("Erosion", ref sim.erosion, 0, 3);
             Slider("Plant growth", ref sim.growth, 0, 3);

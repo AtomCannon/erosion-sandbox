@@ -39,6 +39,7 @@ namespace Terrarium
         public int N { get; private set; }
         public float SimTime { get; private set; }
         public WorldState World { get; private set; }
+        public float Relief => relief;
         public Climate Climate { get; } = new Climate();
         public int EcoSize { get; private set; }
         public float[] Eco { get; private set; }     // height, water, veg or turbidity, material + cover
@@ -46,7 +47,7 @@ namespace Terrarium
         public event Action Generated;
         /// <summary>Steps actually run this frame (the frame budget may lower the requested speed).</summary>
         public int StepsThisFrame { get; private set; }
-        float budget = 6;
+        float budget = 6, smoothDt = 1f / 60f;
 
         ComputeShader cs;
         int kFlux, kWater, kErode, kThermal, kBrush, kDerive, kEco, kHeights;
@@ -54,6 +55,7 @@ namespace Terrarium
         RenderTexture F, D, E, Hs;
         readonly Vector4[] springs = new Vector4[8];
         float ecoTimer; bool ecoPending; int stepCount;
+        float relief = 20;   // highest ground above the sea
 
         sealed class PingPong
         {
@@ -120,6 +122,13 @@ namespace Terrarium
             size = Mathf.Clamp(Mathf.ClosestPowerOfTwo(size), 256, 4096);
             var t0 = Time.realtimeSinceStartup;
             World = WorldGen.Generate(scenario, size, seed);
+            float hmax = 0;
+            for (int c = 0; c < size * size; c++)
+            {
+                int k = c * 4;
+                hmax = Mathf.Max(hmax, World.L1[k] + World.L1[k + 1] + World.L1[k + 2] + World.L1[k + 3] + World.L2[k]);
+            }
+            relief = Mathf.Max(15f, hmax - seaLevel);
             ReleaseAll();
             N = size;
             L1 = MakePP(N); L2 = MakePP(N); W = MakePP(N); S = MakePP(N);
@@ -148,9 +157,11 @@ namespace Terrarium
             if (L1 == null) return;
             float frameDt = Mathf.Min(Time.deltaTime, 0.1f);
             // Frame budget: never let the simulation drag the frame rate below about 30 fps.
-            float raw = Time.unscaledDeltaTime;
-            if (raw > 1f / 28f) budget = Mathf.Max(1, budget * .85f);
-            else if (raw < 1f / 45f) budget = Mathf.Min(stepsPerFrame, budget + .25f);
+            // Uses a smoothed frame time so one-off hitches (a screenshot, a regenerate) don't stall it.
+            float raw = Mathf.Min(Time.unscaledDeltaTime, .25f);
+            smoothDt = Mathf.Lerp(smoothDt, raw, .1f);
+            if (smoothDt > 1f / 30f) budget = Mathf.Max(1, budget * .93f);
+            else if (smoothDt < 1f / 40f) budget = Mathf.Min(stepsPerFrame, budget + .5f);
             budget = Mathf.Min(budget, stepsPerFrame);
             StepsThisFrame = paused ? 0 : Mathf.Max(1, Mathf.FloorToInt(budget));
             if (!paused)
@@ -177,7 +188,10 @@ namespace Terrarium
             cs.SetFloat("uWave", wave + Climate.wave);
             cs.SetFloat("uDt", DT);
             cs.SetFloat("uTemp", Climate.temp);
-            cs.SetFloat("uLapse", .15f / Mathf.Pow(N / 384f, .7f));   // relief is scaled up on big maps, so cool more gently
+            // Peaks are about 16 C colder than the shore whatever the map size, so every world has a snowline.
+            cs.SetFloat("uLapse", 16f / relief);
+            cs.SetFloat("uRelief", relief);
+            cs.SetFloat("uOro", 1.5f);
             cs.SetFloat("uPrecip", Climate.precip + extraRain * .0015f);
             cs.SetVector("uEdge", new Vector4((int)e[0], (int)e[1], (int)e[2], (int)e[3]));
             int n = Mathf.Min(8, World.springs.Count);
@@ -218,10 +232,10 @@ namespace Terrarium
             W.Swap(); S.Swap();
             // 3. erosion, deposition, vegetation, snow
             Bind(kErode);
-            cs.SetTexture(kErode, "oL1", L1.Next); cs.SetTexture(kErode, "oL2", L2.Next); cs.SetTexture(kErode, "oS", S.Next);
+            cs.SetTexture(kErode, "oL1", L1.Next); cs.SetTexture(kErode, "oL2", L2.Next); cs.SetTexture(kErode, "oS", S.Next); cs.SetTexture(kErode, "oW", W.Next);
             cs.SetFloat("uKc", .022f); cs.SetFloat("uEro", erosion); cs.SetFloat("uGrow", growth * Climate.grow);
             cs.Dispatch(kErode, g, g, 1);
-            L1.Swap(); L2.Swap(); S.Swap();
+            L1.Swap(); L2.Swap(); S.Swap(); W.Swap();
             // 4. slumping of steep slopes (slow process: every other step, twice as strong)
             if ((stepCount++ & 1) == 0)
             {

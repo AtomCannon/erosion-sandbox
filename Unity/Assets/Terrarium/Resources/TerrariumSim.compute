@@ -12,7 +12,7 @@
 #pragma kernel Heights
 
 int N;
-float uT, uSea, uTide, uWave, uDt, uTemp, uPrecip, uEvap, uKc, uEro, uGrow, uK, uLapse;
+float uT, uSea, uTide, uWave, uDt, uTemp, uPrecip, uEvap, uKc, uEro, uGrow, uK, uLapse, uRelief, uOro;
 float4 uEdge;          // north, east, south, west: 0 wall, 1 open, 2 sea
 float4 uSrc[8];        // x, z, radius, rate (negative = drain)
 int uNSrc;
@@ -29,7 +29,10 @@ bool inside(int2 p) { return p.x >= 0 && p.y >= 0 && p.x < N && p.y < N; }
 int2 cl(int2 p) { return clamp(p, int2(0, 0), int2(N - 1, N - 1)); }
 float terr(int2 p) { float4 a = L1[p]; return a.x + a.y + a.z + a.w + L2[p].x; }
 float tLocal(float h) { return uTemp - uLapse * (h - uSea); }   // cooler with height
-float meltOf(float sn, float tl) { return min(sn, uDt * 0.00005 * max(tl, 0.0)); }
+float meltOf(float sn, float tl) { return min(sn, uDt * 0.00005 * max(tl, 0.0)); }   // degree-day melt
+// Orographic precipitation: air forced up over high ground drops more rain and snow.
+float precipAt(float h) { return uPrecip * (1 + uOro * saturate((h - uSea) / uRelief)); }
+static const float SnowDepth = 4.0;   // snowpack thickness per unit of water it holds (drawn only)
 float oceanLevel(int2 p)
 {
     float s = p.x * 0.7 + p.y * 0.7;
@@ -121,7 +124,7 @@ void Water(uint3 id : SV_DispatchThreadID)
     }
     float tp = Hs[p].x;
     float tl = tLocal(tp);
-    dn += meltOf(L2[p].w, tl) + (tl > 0 ? uPrecip * uDt : 0);
+    dn += tl > 0 ? precipAt(tp) * uDt : 0;   // rain; snowfall and melt are handled with the snowpack in Erode
     dn = max(0, dn - uEvap * uDt);
     // infiltration: loose sand and gravel soak up rain, clay barely, bare rock and frozen ground not at all
     {
@@ -196,14 +199,22 @@ void Erode(uint3 id : SV_DispatchThreadID)
         veg += uGrow * uDt * (0.00003 + nv * 0.0025) * (1 - veg) * (ti == 2 ? 0.35 : 1);
     if (d > 0.04) veg -= uDt * 0.05 * min(d, 1);
     veg -= (er + dep) * 10;
-    float sn = b.w, tl = tLocal(h0);
-    sn -= meltOf(sn, tl);
-    if (tl <= 0 && d < 0.02) sn += uPrecip * uDt;
-    if (d > 0.05) sn = 0;
+    // Snowpack: builds up wherever it is below freezing, more on high ground; melt runs off as water
+    // from the same cell, so mountain snow feeds the rivers in spring.
+    float sn = b.w, tl = tLocal(h0), dw = d;
+    float melt = meltOf(sn, tl);
+    sn -= melt; dw += melt;
+    if (tl <= 0)
+    {
+        float fall = precipAt(h0) * uDt;
+        if (dw < 0.02) sn += fall; else dw += fall;   // snow falling on open water becomes water
+    }
+    if (dw > 0.05 && sn > 0) { dw += sn; sn = 0; }    // flooded snow melts into the flow
     veg = saturate(veg);
     oL1[p] = float4(m[0], m[1], m[2], m[3]);
     oL2[p] = float4(m[4], veg, wet, sn);
     oS[p] = float4(sc[0], sc[1], sc[2], Sv.w);
+    oW[p] = float4(dw, w.yzw);
 }
 
 // ---------------------------------------------------------------- thermal slumping
@@ -297,7 +308,7 @@ void Derive(uint3 id : SV_DispatchThreadID)
     int2 p = int2(id.xy);
     if (!inside(p)) return;
     float h = terr(p); float4 w = W[p]; float4 s = S[p];
-    oD[p] = float4(h, h + w.x, (s.x + s.y * 0.45 + s.z * 0.15) / max(w.x, 0.08), w.w);
+    oD[p] = float4(h + L2[p].w * SnowDepth, h + w.x, (s.x + s.y * 0.45 + s.z * 0.15) / max(w.x, 0.08), w.w);
 }
 
 // ---------------------------------------------------------------- ecology summary for agents
