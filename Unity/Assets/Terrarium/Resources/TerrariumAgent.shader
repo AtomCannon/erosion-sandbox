@@ -41,7 +41,13 @@ Shader "Terrarium/Agent"
                 float3 lp = v.pos;
                 lp.xz = float2(ca * lp.x + sa * lp.z, -sa * lp.x + ca * lp.z);
                 float2 uv = (ag.a.xy + 0.5) / _TN;
-                float gy = _TD.SampleLevel(sampler_linear_clamp, uv, 0).x * _TVEX;
+                float4 dd = _TD.SampleLevel(sampler_linear_clamp, uv, 0);
+                // flags: 0 on the ground, 1 a bridge deck above the water, 2 afloat, 3 wading (stands in the water, head above)
+                float flag = ag.b.w, gm = dd.x;
+                if (flag > 0.5 && flag < 1.5) gm = max(dd.x + 0.15, dd.y + 1.4);
+                else if (flag > 1.5 && flag < 2.5) gm = max(dd.x, dd.y - 0.05);
+                else if (flag > 2.5) gm = max(dd.x, dd.y - 1.0);
+                float gy = gm * _TVEX;
                 float3 base = float3(ag.a.x - _TN * 0.5, gy, ag.a.y - _TN * 0.5);
                 float3 wp = base + lp * s;
                 o.pos = mul(UNITY_MATRIX_VP, float4(wp, 1));

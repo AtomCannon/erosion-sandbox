@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Terrarium
 {
-    public enum BuildingType { Longhouse, Granary, MineHead }
+    public enum BuildingType { Longhouse, Granary, MineHead, Kiln, Smithy, Market }
 
     public sealed class Building
     {
@@ -150,7 +150,8 @@ namespace Terrarium
         // ---------------------------------------------------------------- buildings
         Building PlaceBuilding(Band b, BuildingType type, Household h)
         {
-            int len = type == BuildingType.Longhouse ? 3 : 1;
+            int len = type == BuildingType.Longhouse ? 3 : type == BuildingType.Market ? 2 : 1;
+            bool edge = type == BuildingType.Kiln || type == BuildingType.Smithy;   // fire and smoke at the edge of the village
             int existing = b.buildings.Count;
             float r = 10 + 5 * Mathf.Sqrt(existing + 1);     // cells: the village grows outward
             Building best = null; float bs = -1e9f;
@@ -174,9 +175,9 @@ namespace Terrarium
                 // a little room between houses, but close to the neighbours
                 float nearest = 99;
                 foreach (var o in b.buildings) nearest = Mathf.Min(nearest, (o.pos - pos).magnitude);
-                float sc = -sl * 8 - rr / r * 1.2f - st.Woods(ci) * .6f;
+                float sc = -sl * 8 - (edge ? -1 : 1) * rr / r * 1.2f - st.Woods(ci) * .6f;
                 if (existing > 0) sc -= nearest < 3.2f ? 3 : Mathf.Max(0, nearest - 6) * .2f;
-                if (sc > bs) { bs = sc; best = new Building { type = type, pos = pos, yaw = yaw, home = h, lengthM = type == BuildingType.Longhouse ? 17 + R() * 5 : 5 }; best.cells.Clear(); best.cells.AddRange(cells); }
+                if (sc > bs) { bs = sc; best = new Building { type = type, pos = pos, yaw = yaw, home = h, lengthM = type == BuildingType.Longhouse ? 17 + R() * 5 : type == BuildingType.Market ? 18 : type == BuildingType.Smithy ? 7 : type == BuildingType.Kiln ? 5.5f : 5 }; best.cells.Clear(); best.cells.AddRange(cells); }
             }
             if (best == null) return null;
             foreach (int c in best.cells) reserved.Add(c);
@@ -384,6 +385,8 @@ namespace Terrarium
             }
             if (day % 10 == 0) PlanVillage(t, b, day);
             if (day % 20 == 7) PlanDefence(t, b, day);
+            if (day % 30 == 13) PlanBridge(t, b);
+            if (day % 30 == 23) PlanWorkshops(t, b);
         }
 
         float FieldHa(Band b) { float a = 0; foreach (var f in b.fields) a += f.Ha; return a; }

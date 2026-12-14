@@ -235,6 +235,90 @@ namespace Terrarium
             return b.Make(stone ? "StoneTower" : "Watchtower");
         }
 
+        /// <summary>Four metres of bridge along z, deck at y = 0: a plank deck on log stringers with a rail, carried
+        /// on a pair of posts driven into the bed; or a stone deck with parapets on a pier with cutwaters.</summary>
+        public static Mesh Bridge(bool stone)
+        {
+            var b = new B();
+            if (!stone)
+            {
+                b.Box(new Vector3(0, -.02f, 0), new Vector3(.62f, .04f, 1.01f), .85f);              // planks
+                foreach (var x in new[] { -.22f, .22f }) b.Box(new Vector3(x, -.07f, 0), new Vector3(.07f, .07f, 1.02f), .6f);   // stringers
+                foreach (var x in new[] { -.3f, .3f })
+                {
+                    b.Box(new Vector3(x, .14f, 0), new Vector3(.03f, .03f, 1.0f), .7f);               // hand rail
+                    b.Box(new Vector3(x, .07f, -.45f), new Vector3(.035f, .16f, .035f), .65f);
+                    b.Box(new Vector3(x, -.55f, -.45f), new Vector3(.07f, 1.0f, .07f), .5f);          // piles
+                }
+            }
+            else
+            {
+                b.Box(new Vector3(0, -.05f, 0), new Vector3(.7f, .1f, 1.01f), .85f);                 // deck
+                foreach (var x in new[] { -.32f, .32f }) b.Box(new Vector3(x, .09f, 0), new Vector3(.07f, .2f, 1.01f), .8f);   // parapets
+                b.Box(new Vector3(0, -.65f, -.38f), new Vector3(.62f, 1.1f, .22f), .75f);           // pier
+                b.Cone(new Vector3(0, -1.2f, -.38f), .22f, 1.1f, 4, .7f);                           // cutwater
+            }
+            return b.Make(stone ? "StoneBridge" : "Bridge");
+        }
+
+        /// <summary>A potter's kiln, 1 across: a domed clay oven with a stoke hole, beside a little thatched drying shed.</summary>
+        public static Mesh Kiln()
+        {
+            var b = new B();
+            b.Cone(new Vector3(.18f, 0, 0), .26f, .42f, 9, .8f);                                  // dome
+            b.Box(new Vector3(.18f, .4f, 0), new Vector3(.07f, .1f, .07f), .3f);                   // vent
+            b.Box(new Vector3(.18f, .06f, .25f), new Vector3(.1f, .1f, .04f), .15f);              // stoke hole
+            foreach (var x in new[] { -.42f, -.08f }) foreach (var z in new[] { -.25f, .25f }) b.Box(new Vector3(x, .17f, z), new Vector3(.04f, .34f, .04f), .55f);
+            b.Box(new Vector3(-.25f, .08f, 0), new Vector3(.3f, .06f, .4f), .7f);                // drying rack with pots
+            b.Roof(new Vector3(-.25f, 0, 0), .44f, .62f, .32f, .5f, 1f);
+            return b.Make("Kiln");
+        }
+
+        /// <summary>A smithy, 1 long: an open-sided shed with a stone hearth and bellows, and an anvil block in front.</summary>
+        public static Mesh Smithy()
+        {
+            var b = new B();
+            foreach (var x in new[] { -.24f, .24f }) foreach (var z in new[] { -.36f, 0f, .36f }) b.Box(new Vector3(x, .17f, z), new Vector3(.05f, .34f, .05f), .55f);
+            b.Box(new Vector3(0, .1f, -.38f), new Vector3(.46f, .2f, .08f), .6f);                // back wall
+            b.Box(new Vector3(0, .07f, -.18f), new Vector3(.22f, .14f, .2f), .75f);              // hearth
+            b.Box(new Vector3(0, .26f, -.24f), new Vector3(.08f, .32f, .08f), .7f);              // chimney hood
+            b.Box(new Vector3(.17f, .06f, -.12f), new Vector3(.1f, .05f, .14f), .4f);            // bellows
+            b.Box(new Vector3(0, .05f, .2f), new Vector3(.08f, .1f, .12f), .35f);                // anvil
+            b.Roof(Vector3.zero, .58f, .86f, .3f, .48f, 1f);
+            return b.Make("Smithy");
+        }
+
+        /// <summary>A market, 1 across: a trodden square with a ring of stalls under awnings, and goods on the counters.</summary>
+        public static Mesh Market()
+        {
+            var b = new B();
+            for (int i = 0; i < 7; i++)
+            {
+                float a = i * Mathf.PI * 2 / 7 + .2f; var c = new Vector3(Mathf.Cos(a) * .38f, 0, Mathf.Sin(a) * .38f);
+                var side = new Vector3(-Mathf.Sin(a), 0, Mathf.Cos(a)) * .055f;
+                b.Box(c + Vector3.up * .028f, new Vector3(.11f, .056f, .11f), .7f);                                       // counter
+                b.Box(c + Vector3.up * .065f + side * .4f, new Vector3(.045f, .025f, .045f), .5f + (i % 3) * .2f);         // goods
+                b.Box(c + side + Vector3.up * .06f - c.normalized * .05f, new Vector3(.012f, .12f, .012f), .5f);          // awning posts
+                b.Box(c - side + Vector3.up * .06f - c.normalized * .05f, new Vector3(.012f, .12f, .012f), .5f);
+                b.Box(c + Vector3.up * .125f, new Vector3(.14f, .01f, .14f), .6f + (i % 4) * .13f);                     // awning
+            }
+            b.Box(new Vector3(0, .04f, 0), new Vector3(.06f, .08f, .06f), .6f);                                         // the well in the middle
+            return b.Make("Market");
+        }
+
+        /// <summary>A boat, 1 long: a dugout or plank boat with a raised bow, low in the water.</summary>
+        public static Mesh Boat()
+        {
+            var b = new B();
+            b.Box(new Vector3(0, .02f, 0), new Vector3(.2f, .1f, .7f), .55f);                     // hull
+            b.Box(new Vector3(0, .03f, .4f), new Vector3(.12f, .1f, .14f), .55f);                // bow
+            b.Box(new Vector3(0, .06f, .5f), new Vector3(.05f, .08f, .08f), .5f);
+            b.Box(new Vector3(0, .03f, -.4f), new Vector3(.13f, .09f, .12f), .55f);              // stern
+            b.Box(new Vector3(0, .062f, 0), new Vector3(.16f, .02f, .62f), .3f);                 // the dark inside
+            b.Box(new Vector3(.14f, .07f, .1f), new Vector3(.02f, .02f, .5f), .7f);              // an oar
+            return b.Make("Boat");
+        }
+
         /// <summary>A campfire: a ring of stones and glowing embers.</summary>
         public static Mesh Fire()
         {

@@ -25,7 +25,7 @@ namespace Terrarium
         Rect panelRect;
 
         static readonly Color Trade = new Color(1f, .80f, .30f), Kin = new Color(.55f, .92f, .58f), Beg = new Color(.86f, .86f, .72f), War = new Color(1f, .26f, .20f);
-        static readonly Color Ink = new Color(.90f, .93f, .95f), Quiet = new Color(.62f, .68f, .72f);
+        static readonly Color Ink = new Color(.90f, .93f, .95f), Quiet = new Color(.62f, .68f, .72f), Fever = new Color(.80f, .92f, .25f);
 
         void OnEnable()
         {
@@ -166,6 +166,15 @@ namespace Terrarium
                     if (f.mine != null && !f.mine.done) Ring(fp, sz + 3.5f * px, 1.6f * px, Color.Lerp(t.color, Color.white, .3f));
                 }
 
+            // bridges: a short bar across the water, timber brown or stone grey
+            foreach (var br in soc.bridges)
+                if (Screen(cam, World(br.a, 1), out var ba2) && Screen(cam, World(br.b, 1), out var bb2))
+                {
+                    var mid = (ba2 + bb2) * .5f; var dir = bb2 - ba2; if (dir.sqrMagnitude < 36 * px * px) dir = dir.normalized * 6 * px;
+                    Seg2(mid - dir * .5f, mid + dir * .5f, 4.2f * px, new Color(0, 0, 0, .6f));
+                    Seg2(mid - dir * .5f, mid + dir * .5f, 2.4f * px, br.stone ? new Color(.85f, .85f, .82f) : new Color(.80f, .60f, .38f));
+                }
+
             // settlements: villages as diamonds, camps as rings, sized by their people
             foreach (var t in soc.tribes)
                 foreach (var b in t.bands)
@@ -180,6 +189,9 @@ namespace Terrarium
                         Ring(sp, r + 6 * px, (wk == WallKind.Stone ? 3 : 2) * px, new Color(0, 0, 0, .55f)); Ring(sp, r + 6 * px, (wk == WallKind.Stone ? 2.2f : 1.4f) * px, wcol);
                     }
                     foreach (var tw in b.towers) if (Screen(cam, World(tw.pos, 1), out var tp)) { Disc(tp, 3.2f * px, new Color(0, 0, 0, .6f)); Disc(tp, 2.2f * px, tw.stone ? new Color(.85f, .85f, .82f) : new Color(.72f, .55f, .36f)); }
+                    if (b.sickDays > 0) { var fc = Fever; fc.a = .55f + .35f * Mathf.Sin(Time.unscaledTime * 3); Ring(sp, r + 11 * px, 2.2f * px, fc); }
+                    bool market = false; foreach (var bl in b.buildings) if (bl.type == BuildingType.Market && bl.built) market = true;
+                    if (market) { var mp = sp + new Vector2(r + 5 * px, r + 5 * px); Disc(mp, 4.6f * px, new Color(0, 0, 0, .6f)); Disc(mp, 3.4f * px, Trade); }
                     if (b.settled) { Diamond(sp, r + 2 * px, new Color(0, 0, 0, .6f)); Diamond(sp, r, c); Diamond(sp, r * .45f, Color.Lerp(c, Color.white, .6f)); }
                     else { Ring(sp, r + 1.5f * px, 3.5f * px, new Color(0, 0, 0, .55f)); Ring(sp, r, 2.2f * px, c); if (b.moving) Disc(sp, 2 * px, c); }
                 }
@@ -339,6 +351,7 @@ namespace Terrarium
                     string what = (b.settled ? "village" : b.moving ? "on the move" : "camp") + $" · {b.Count}";
                     int away = 0; foreach (var p in b.People()) if (p.trip != null) away++;
                     if (away > 0) what += $" · {away} away";
+                    if (b.sickDays > 0) what += " · fever";
                     Shadowed(new Rect(x - 110, y + r + 17, 220, 16), what, tagSmall);
                 }
             // what stands between peoples, at the middle of each line
@@ -400,7 +413,7 @@ namespace Terrarium
                 }
             }
             GUILayout.Space(8);
-            GUILayout.Label("Diamonds are villages, rings are camps. Moving arcs are people on the road: gold traders, green carriers of food, pale beggars, red raiders. A ring round a village is its wall (brown timber, grey stone), small dots its towers. Triangles are ore a people has found (green copper, grey tin, rust iron, gold, white flint, black coal), ringed where it is mined; grey specks are test pits that found nothing. C hides this view.", cardText);
+            GUILayout.Label("Diamonds are villages, rings are camps. Moving arcs are people on the road: gold traders, green carriers of food, pale beggars, red raiders. A ring round a village is its wall (brown timber, grey stone), small dots its towers; a gold dot marks a market, a pulsing yellow-green ring a fever, short bars are bridges. Triangles are ore a people has found (green copper, grey tin, rust iron, gold, white flint, black coal), ringed where it is mined; grey specks are test pits that found nothing. C hides this view.", cardText);
             GUILayout.EndArea();
             GUI.matrix = old;
         }

@@ -271,7 +271,11 @@ namespace Terrarium
             Vector2 home = b.camp;
             // potter: jars keep the grain dry and the mice out
             if ((t.techs & Tech.Pottery) != 0 && ClayNear(b) && g[(int)Good.Pots] < b.Count * 1.5f)
-            { var p = Take(Work.Craft, home + Jitter()); if (p != null) g[(int)Good.Pots] += .4f * (.5f + p.skill) * tf; }
+            {
+                var kiln = Workshop(b, BuildingType.Kiln);   // a proper kiln fires hotter and loses fewer pots
+                var p = Take(Work.Craft, kiln != null ? kiln.pos + Jitter() * .3f : home + Jitter());
+                if (p != null) g[(int)Good.Pots] += .4f * (.5f + p.skill) * tf * (kiln != null ? 1.6f : 1);
+            }
             float ore = g[(int)Good.CopperOre] + g[(int)Good.TinOre] + g[(int)Good.IronOre];
             // charcoal burner: a stack of wood smouldering under turf for days
             if ((t.techs & Tech.Charcoal) != 0 && ore > 1 && g[(int)Good.Charcoal] < 20)
@@ -281,9 +285,12 @@ namespace Terrarium
             }
             float fuel = g[(int)Good.Charcoal] + g[(int)Good.Coal];
             // smelter
-            if ((t.techs & Tech.Copper) != 0 && fuel >= 1 && ore >= 1)
+            int hands = 0; foreach (var q in b.People()) if (q.Worker) hands++;
+            var smithy = Workshop(b, BuildingType.Smithy);
+            float metalStock = g[(int)Good.Copper] + g[(int)Good.Bronze] + g[(int)Good.Iron];
+            if ((t.techs & Tech.Copper) != 0 && fuel >= 1 && ore >= 1 && metalStock < 12 + hands * .6f)   // smelt what the smiths and traders can use
             {
-                var p = Take(Work.Craft, home + Jitter() * 1.5f);
+                var p = Take(Work.Craft, smithy != null ? smithy.pos + Jitter() * .4f : home + Jitter() * 1.5f);
                 if (p != null)
                 {
                     float burn = 0;
@@ -294,16 +301,15 @@ namespace Terrarium
                 }
             }
             // smith: metal into tools for the hands that have none
-            int hands = 0; foreach (var q in b.People()) if (q.Worker) hands++;
             float tools = g[(int)Good.CopperTools] + g[(int)Good.BronzeTools] + g[(int)Good.IronTools];
             Good metal = g[(int)Good.Iron] >= 1 ? Good.Iron : g[(int)Good.Bronze] >= 1 ? Good.Bronze : g[(int)Good.Copper] >= 1 ? Good.Copper : Good.Flint;
             if (metal != Good.Flint && tools < hands * 1.1f)
             {
-                var p = Take(Work.Craft, home + Jitter());
+                var p = Take(Work.Craft, smithy != null ? smithy.pos + Jitter() * .4f : home + Jitter());
                 if (p != null)
                 {
                     g[(int)metal] -= 1;
-                    g[(int)(metal == Good.Iron ? Good.IronTools : metal == Good.Bronze ? Good.BronzeTools : Good.CopperTools)] += 2.5f * (.6f + p.skill);
+                    g[(int)(metal == Good.Iron ? Good.IronTools : metal == Good.Bronze ? Good.BronzeTools : Good.CopperTools)] += 2.5f * (.6f + p.skill) * (smithy != null ? 1.4f : 1);
                 }
             }
             // miners, for the ores still wanted

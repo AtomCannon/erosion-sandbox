@@ -59,6 +59,8 @@ namespace Terrarium
         public readonly List<WallPiece> walls = new List<WallPiece>();
         public readonly List<Tower> towers = new List<Tower>();
         public float wallRadius; public int raidsSuffered, raidsLost, wetDays;
+        public readonly Dictionary<int, int> crossings = new Dictionary<int, int>();   // stream crossings noticed, and when
+        public int sickDays, feverDead, immuneUntil;   // a fever running through the village, its toll, and how long survivors resist it
         public WallKind wallLevelBefore;   // while a wider ring is being built, the old one still stands
         public WallKind WallLevel { get { var k = WallKind.None; foreach (var w in walls) if (w.kind > k) k = w.kind; return walls.Count > 0 && k == WallKind.None ? wallLevelBefore : k; } }
         public int Count { get { int c = 0; foreach (var h in households) c += h.members.Count; return c; } }
@@ -264,6 +266,7 @@ namespace Terrarium
             if (day % 30 == 0) Marriages();
             if (day % 10 == 5) Diplomacy(day);
             if (day % 5 == 0) Territory();
+            Floods();
             if (day % 365 == 180) SpreadFarming(day);
             UpdateKnowledge();
             if (day % 365 == 200) foreach (var t in tribes) Discover(t);
@@ -300,7 +303,7 @@ namespace Terrarium
         /// the more readily the less warlike it is. Each tribe asks at most once a season.</summary>
         void SeekHospitality(Tribe t, int day)
         {
-            if (day - t.lastBegged < 60) return;
+            if (day - t.lastBegged < 40) return;
             foreach (var poor in t.bands)
             {
                 if (poor.moving) continue;
@@ -314,7 +317,8 @@ namespace Terrarium
                     float spare = o.food - on * 300;                // they keep most of a year's bread
                     float d = Vector2.Distance(o.camp, poor.camp) * 6f / 1000f;
                     if (spare <= 0 || d > 20) continue;
-                    float sc = spare / (1 + d);
+                    var ro = Rel(t, o.tribe); if (ro.war) continue;
+                    float sc = spare / (1 + d) * (1 + Mathf.Max(0, ro.standing) * 2 + (ro.trading ? 2 : 0));   // friends and trading partners first
                     if (sc > best) { best = sc; host = o; }
                 }
                 if (host == null) continue;
@@ -346,6 +350,26 @@ namespace Terrarium
             return name;
         }
 
+        /// <summary>Where a fisher works: out on the water in a boat, or on the bank beside it.</summary>
+        Vector2 FishSite(int block, bool boat)
+        {
+            var c0 = land.Center(block);
+            if (st == null || st.plan == null) return c0 + new Vector2(R() - .5f, R() - .5f) * land.Cells;
+            for (int k = 0; k < 16; k++)
+            {
+                var c = c0 + new Vector2(R() - .5f, R() - .5f) * land.Cells * 1.4f;
+                bool w = st.Water(st.Cell(c));
+                if (boat && w) return c;
+                if (!boat && !w)
+                    for (int d = 0; d < 4; d++)
+                    {
+                        float a = d * 1.5708f;
+                        if (st.Water(st.Cell(c + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 2))) return c;
+                    }
+            }
+            return c0 + new Vector2(R() - .5f, R() - .5f) * land.Cells;
+        }
+
         const int GatherR = 2, FishR = 3;              // blocks: about 6 ha of thicket, or 300 m of river either way
         const float GatherFrac = .08f, FishFrac = .05f;   // share of the patch one person can take in a day
 
@@ -372,6 +396,7 @@ namespace Terrarium
                 int to = BestCamp(t, b, here, BlocksFor(6000), BlocksFor(1500));
                 if (to >= 0) { StartMove(b, to, day); chronicle?.Invoke(flood ? $"Floodwater drove the {b.name} from their camp" : $"Wildfire drove the {b.name} from their camp"); }
             }
+            Sickness(t, b, day);
             if (b.moving)
             {
                 if (day >= b.moveDay + 1) { b.moving = false; b.camp = b.nextCamp; b.campSince = day; b.name = BandName(t, b, land.Index(b.camp)); Reveal(t, land.Index(b.camp), BlocksFor(3000)); }
@@ -395,7 +420,7 @@ namespace Terrarium
             float need = 0; foreach (var p in b.People()) need += p.Need;
             float woodNeed = winter ? 1.2f : phase > .55f ? .6f : .25f;
             int woodWorkers = b.wood < 30 * woodNeed ? Mathf.Max(1, workers.Count / 8) : 0;
-            float ind = .75f + .5f * t.T(Trait.Industry), sea = .6f + .8f * t.T(Trait.Seafaring);
+            float ind = .75f + .5f * t.T(Trait.Industry), sea = (.6f + .8f * t.T(Trait.Seafaring)) * ((t.techs & Tech.Boats) != 0 ? 1.35f : 1);   // boats reach the deeper water
             int hunters = 0; float brought = 0;
             workers.Sort((x, y) => y.skill.CompareTo(x.skill));
             foreach (var p in workers)
@@ -410,7 +435,7 @@ namespace Terrarium
                 float m = Mathf.Max(eg, Mathf.Max(ef, eh)) * (.85f + R() * .3f);
                 if (m <= .05f) continue;
                 if (eh >= m * .95f && eh >= eg && eh >= ef) { p.work = Work.Hunt; p.quarry = game; hunters++; }
-                else if (ef >= eg) { p.work = Work.Fish; p.site = land.Center(fishAt) + new Vector2(R() - .5f, R() - .5f) * land.Cells; }
+                else if (ef >= eg) { p.work = Work.Fish; p.site = FishSite(fishAt, (p.knows & Tech.Boats) != 0); }
                 else { p.work = Work.Gather; p.site = land.Center(gatherAt) + new Vector2(R() - .5f, R() - .5f) * land.Cells * 1.5f; }
             }
             // --- the day's take
@@ -642,7 +667,7 @@ namespace Terrarium
                     }
                     else if (p.work != Work.Camp)
                     {
-                        Vector2 site = p.work == Work.Hunt && p.quarry != null ? p.quarry.pos + p.jitter * 3 : p.site + p.jitter;
+                        Vector2 site = p.work == Work.Hunt && p.quarry != null ? p.quarry.pos + p.jitter * 3 : p.work == Work.Fish ? p.site + p.jitter * .2f : p.site + p.jitter;   // a boat stays on its water
                         // out after dawn, at work through the day, home by dusk
                         float go = Mathf.Clamp01((dayFrac - .26f) / .12f), back = Mathf.Clamp01((dayFrac - .7f) / .12f);
                         want = Vector2.Lerp(home, site, Mathf.SmoothStep(0, 1, go) * (1 - Mathf.SmoothStep(0, 1, back)));

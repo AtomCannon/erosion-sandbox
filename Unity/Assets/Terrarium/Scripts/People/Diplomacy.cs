@@ -59,7 +59,7 @@ namespace Terrarium
         {
             var j = new Journey { kind = kind, tribe = from.tribe, from = from, to = to, a = a, b = b, start = Now, returns = returns, arrive = arrive };
             float km = Vector2.Distance(a, b) * TerrariumSim.CellSize / 1000f;
-            j.days = Mathf.Max(1, km / 22f * (returns ? 2 : 1)) + (returns ? .6f : 0);   // about 22 km a day on foot, and a night there
+            j.days = Mathf.Max(1, km / 22f * (returns ? 2 : 1) * RouteFactor(from, a, b)) + (returns ? .6f : 0);   // about 22 km a day on foot, and a night there
             if (n > 0)
             {
                 var pick = new List<Person>();
@@ -78,7 +78,11 @@ namespace Terrarium
             {
                 var j = journeys[k];
                 float f = j.Progress(Now);
-                if (!j.resolved && f >= (j.returns ? .5f : 1f)) { j.resolved = true; j.arrive?.Invoke(); }
+                if (!j.resolved && f >= (j.returns ? .5f : 1f))
+                {
+                    j.resolved = true; j.arrive?.Invoke();
+                    if (j.kind != JourneyKind.Move && j.kind != JourneyKind.Settlers) Contact(j.from, j.to);   // strangers bring their sicknesses with them
+                }
                 if (f >= 1)
                 {
                     foreach (var p in j.people) if (p.trip == j) { p.trip = null; p.work = Work.Camp; }
@@ -133,7 +137,8 @@ namespace Terrarium
                     bool canTrade = !r.war && r.standing > .12f && Mathf.Min(A.T(Trait.Trade), B.T(Trait.Trade)) > .28f && km < 20;
                     if (canTrade && !r.trading) { r.trading = true; Note(r, $"The {A.name} and the {B.name} began to trade"); }
                     else if (r.trading && (r.war || r.standing < -.05f || km > 26)) { r.trading = false; Note(r, $"Trade between the {A.name} and the {B.name} has ceased"); }
-                    if (r.trading && day - r.lastTrade > 55 - 30 * trade) SendTraders(r, ba, bb, day);
+                    bool market = HasMarket(ba) || HasMarket(bb);
+                    if (r.trading && day - r.lastTrade > (55 - 30 * trade) / (market ? 1.6f : 1)) SendTraders(r, ba, bb, day);
 
                     // war: bitter standing and a fierce people
                     var hot = A.T(Trait.Aggression) >= B.T(Trait.Aggression) ? A : B;
@@ -170,10 +175,21 @@ namespace Terrarium
             {
                 if (to.households.Count == 0 || from.households.Count == 0) return;
                 // grain for meat and hides: each side ends up with a little more than it gave
-                float swap = Mathf.Min(180, Mathf.Min(from.food, to.food) * .04f);
+                bool market = HasMarket(from) || HasMarket(to);
+                float swap = Mathf.Min(180, Mathf.Min(from.food, to.food) * .04f) * (market ? 1.5f : 1);
                 from.food += swap * .5f; to.food += swap * .5f;
                 r.standing = Mathf.Min(1, r.standing + .04f);
-                SwapGoods(from, to);
+                SwapGoods(from, to); if (market) SwapGoods(from, to);
+                // partners look after each other: a full granary sends grain home with traders from a hungry place
+                Band rich = from.food >= to.food ? from : to, poor = rich == from ? to : from;
+                float pn = 0; foreach (var p in poor.People()) pn += p.Need;
+                float rn = 0; foreach (var p in rich.People()) rn += p.Need;
+                if (pn > 0 && poor.food < pn * 20 && rich.food > rn * 200)
+                {
+                    float give = Mathf.Min((rich.food - rn * 200) * .15f, pn * 40);
+                    rich.food -= give; poor.food += give; r.standing = Mathf.Min(1, r.standing + .05f);
+                    Note(r, $"The {rich.name} sent grain to their hungry trading partners, the {poor.name}");
+                }
                 LearnFrom(to, from.tribe); LearnFrom(from, to.tribe);
                 bool fromFarms = from.settled, toFarms = to.settled;
                 string goods = fromFarms && !toFarms ? "grain for meat and hides" : !fromFarms && toFarms ? "hides and meat for grain" : "flint and hides";
