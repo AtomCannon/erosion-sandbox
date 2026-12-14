@@ -33,7 +33,7 @@ namespace Terrarium
             public MaterialPropertyBlock mpb = new MaterialPropertyBlock();
             public float kind, minPx, maxBoost;
         }
-        Layer persons, huts, fires, animals, houses, granaries, mineheads;
+        Layer persons, huts, fires, animals, houses, granaries, mineheads, banks, palisades, stoneWalls, gates, watchtowers, stoneTowers;
         readonly List<Layer> layers = new List<Layer>();
 
         void OnEnable()
@@ -48,6 +48,12 @@ namespace Terrarium
             houses = MakeLayer(AgentMeshes.Longhouse(), shader, 4, 10f, 6);
             granaries = MakeLayer(AgentMeshes.Granary(), shader, 4, 6f, 6);
             mineheads = MakeLayer(AgentMeshes.MineHead(), shader, 4, 6f, 6);
+            banks = MakeLayer(AgentMeshes.Wall(WallKind.Bank), shader, 1, 0f, 1);
+            palisades = MakeLayer(AgentMeshes.Wall(WallKind.Palisade), shader, 1, 0f, 1);
+            stoneWalls = MakeLayer(AgentMeshes.Wall(WallKind.Stone), shader, 1, 0f, 1);
+            gates = MakeLayer(AgentMeshes.Gate(), shader, 1, 0f, 1);
+            watchtowers = MakeLayer(AgentMeshes.Tower(false), shader, 4, 6f, 4);
+            stoneTowers = MakeLayer(AgentMeshes.Tower(true), shader, 1, 6f, 4);
             if (sim.N > 0) OnGenerated();
         }
 
@@ -189,6 +195,20 @@ namespace Terrarium
                         var wall = Color.Lerp(new Color(.55f, .45f, .34f), tc, .12f);
                         (bl.type == BuildingType.Granary ? granaries : bl.type == BuildingType.MineHead ? mineheads : houses).list.Add(new Agent { a = new Vector4(bl.pos.x, bl.pos.y, bl.yaw, bl.lengthM), b = new Vector4(wall.r, wall.g, wall.b, 0) });
                     }
+                    // walls a piece at a time, coloured by what they are made of; gates where paths leave
+                    foreach (var w in b.walls)
+                    {
+                        if (w.kind == WallKind.None) continue;
+                        var m = w.Mid; float yaw = w.Yaw;
+                        if (w.gate) { gates.list.Add(new Agent { a = new Vector4(m.x, m.y, yaw, 4.5f), b = new Vector4(.45f, .36f, .26f, 0) }); continue; }
+                        Color wc = w.kind == WallKind.Bank ? new Color(.42f, .36f, .26f) : w.kind == WallKind.Palisade ? new Color(.50f, .40f, .29f) : new Color(.62f, .60f, .56f);
+                        (w.kind == WallKind.Bank ? banks : w.kind == WallKind.Palisade ? palisades : stoneWalls).list.Add(new Agent { a = new Vector4(m.x, m.y, yaw, 4.1f), b = new Vector4(wc.r, wc.g, wc.b, 0) });
+                    }
+                    foreach (var tw in b.towers)
+                    {
+                        var tcol = tw.stone ? new Color(.63f, .61f, .57f) : new Color(.50f, .40f, .29f);
+                        (tw.stone ? stoneTowers : watchtowers).list.Add(new Agent { a = new Vector4(tw.pos.x, tw.pos.y, 0, tw.stone ? 11 : 9), b = new Vector4(tcol.r, tcol.g, tcol.b, 0) });
+                    }
                     foreach (var p in b.People())
                     {
                         float size = p.age < 14 ? .75f + p.age * .065f : 1.7f + (p.female ? -.1f : 0);
@@ -267,6 +287,9 @@ namespace Terrarium
                     int houses = 0; foreach (var bl in near.buildings) if (bl.built && bl.type == BuildingType.Longhouse) houses++;
                     float ha = 0, sown = 0; foreach (var f in near.fields) { ha += f.Ha; if (f.stage == FieldStage.Growing || f.stage == FieldStage.Ripe) sown += f.Ha; }
                     lines.Add($"{houses} longhouses, {ha:0.0} ha of fields ({sown:0.0} ha under crop)" + (near.projects.Count > 0 ? $", working on a {near.projects[0].what}" : ""));
+                    if (near.WallLevel != WallKind.None || near.towers.Count > 0)
+                        lines.Add((near.WallLevel != WallKind.None ? (near.WallLevel == WallKind.Bank ? "Ditch and bank" : near.WallLevel == WallKind.Palisade ? "Palisade" : "Stone wall") : "No wall")
+                                  + (near.towers.Count > 0 ? $", {near.towers.Count} {(near.towers.Count == 1 ? "tower" : "towers")}" : "") + (near.raidsSuffered > 0 ? $"; raided {near.raidsSuffered} times" : ""));
                 }
                 lines.Add(TraitLine(near.tribe));
                 if (near.tribe.techs != Tech.None)

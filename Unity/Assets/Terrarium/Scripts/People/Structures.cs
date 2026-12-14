@@ -19,7 +19,7 @@ namespace Terrarium
         public readonly int N;
         public readonly byte[] kind;
         public readonly ushort[] fieldOf;
-        readonly float[] wear;          // footsteps, decaying
+        public readonly float[] wear;   // footsteps, decaying
         readonly byte[] wearShown;      // what the GPU map holds
         readonly List<Vector2Int> edits = new List<Vector2Int>();
         readonly HashSet<int> dirty = new HashSet<int>();

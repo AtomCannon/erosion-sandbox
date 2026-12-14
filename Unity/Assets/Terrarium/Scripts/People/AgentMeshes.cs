@@ -173,6 +173,68 @@ namespace Terrarium
             return b.Make("MineHead");
         }
 
+        /// <summary>Four metres of defences along z: an earth bank with a low hedge of stakes, a palisade of
+        /// sharpened posts, or a stone wall with a walk and crenels. Gates are a pair of posts and a lintel.</summary>
+        public static Mesh Wall(WallKind k)
+        {
+            var b = new B();
+            if (k == WallKind.Bank)
+            {
+                b.Box(new Vector3(0, .06f, 0), new Vector3(.5f, .12f, 1.02f), .5f);
+                for (int i = 0; i < 4; i++) b.Box(new Vector3(0, .17f, -.375f + i * .25f), new Vector3(.04f, .14f, .04f), .55f);
+            }
+            else if (k == WallKind.Palisade)
+            {
+                for (int i = 0; i < 9; i++)
+                {
+                    float z = -.45f + i * .1125f, h = .62f + (i * 37 % 5) * .02f;
+                    b.Box(new Vector3(0, h * .5f, z), new Vector3(.09f, h, .1f), .55f + (i % 3) * .04f);
+                    b.Cone(new Vector3(0, h, z), .055f, .07f, 4, .5f);
+                }
+                b.Box(new Vector3(-.08f, .48f, 0), new Vector3(.04f, .05f, 1.0f), .45f);   // a rail behind
+            }
+            else
+            {
+                b.Box(new Vector3(0, .38f, 0), new Vector3(.36f, .76f, 1.02f), .82f);
+                for (int i = 0; i < 3; i++) b.Box(new Vector3(.12f, .83f, -.33f + i * .33f), new Vector3(.12f, .14f, .18f), .8f);
+            }
+            return b.Make("Wall" + k);
+        }
+
+        public static Mesh Gate()
+        {
+            var b = new B();
+            b.Box(new Vector3(0, .45f, -.48f), new Vector3(.16f, .9f, .14f), .5f);
+            b.Box(new Vector3(0, .45f, .48f), new Vector3(.16f, .9f, .14f), .5f);
+            b.Box(new Vector3(0, .92f, 0), new Vector3(.18f, .1f, 1.1f), .55f);
+            return b.Make("Gate");
+        }
+
+        /// <summary>A watchtower: four tall posts, a platform with a rail and a little roof; or a round stone tower.</summary>
+        public static Mesh Tower(bool stone)
+        {
+            var b = new B();
+            if (!stone)
+            {
+                foreach (var x in new[] { -.16f, .16f }) foreach (var z in new[] { -.16f, .16f }) b.Box(new Vector3(x, .5f, z), new Vector3(.05f, 1f, .05f), .55f);
+                b.Box(new Vector3(0, .82f, 0), new Vector3(.46f, .04f, .46f), .6f);
+                b.Box(new Vector3(0, .9f, .22f), new Vector3(.46f, .1f, .02f), .55f); b.Box(new Vector3(0, .9f, -.22f), new Vector3(.46f, .1f, .02f), .55f);
+                b.Roof(new Vector3(0, 0, 0), .5f, .5f, 1.02f, 1.18f, .9f);
+            }
+            else
+            {
+                b.Cone(new Vector3(0, 0, 0), .26f, .0001f, 10, .8f);
+                for (int i = 0; i < 10; i++)
+                {
+                    float a = i * Mathf.PI * 2 / 10;
+                    b.Box(new Vector3(Mathf.Cos(a) * .22f, .5f, Mathf.Sin(a) * .22f), new Vector3(.15f, 1f, .15f), .8f + (i % 2) * .05f);
+                    if (i % 2 == 0) b.Box(new Vector3(Mathf.Cos(a) * .22f, 1.06f, Mathf.Sin(a) * .22f), new Vector3(.12f, .12f, .12f), .78f);
+                }
+                b.Box(new Vector3(0, .98f, 0), new Vector3(.42f, .04f, .42f), .7f);
+            }
+            return b.Make(stone ? "StoneTower" : "Watchtower");
+        }
+
         /// <summary>A campfire: a ring of stones and glowing embers.</summary>
         public static Mesh Fire()
         {

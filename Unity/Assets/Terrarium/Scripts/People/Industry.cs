@@ -341,7 +341,7 @@ namespace Terrarium
                 foreach (var b in t.bands) foreach (var p in b.People()) k |= p.knows;
                 if ((t.techs & ~k) != 0)
                     for (int bit = 1; bit <= (int)Tech.Boats; bit <<= 1)
-                        if (((int)t.techs & bit) != 0 && ((int)k & bit) == 0) chronicle?.Invoke($"The last of the {t.name} who knew {TechName((Tech)bit)} has died; the craft is lost");
+                        if (((int)t.techs & bit) != 0 && ((int)k & bit) == 0) chronicle?.Invoke($"No one left among the {t.name} knows {TechName((Tech)bit)}; the craft is lost");
                 t.techs = k;
                 t.era = EraOf(t);
             }

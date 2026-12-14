@@ -55,6 +55,12 @@ namespace Terrarium
         public readonly float[] goods = new float[Society.GoodCount];
         public readonly List<Mine> mines = new List<Mine>();
         public int clayCheck; public bool clayNear;
+        // defences
+        public readonly List<WallPiece> walls = new List<WallPiece>();
+        public readonly List<Tower> towers = new List<Tower>();
+        public float wallRadius; public int raidsSuffered, raidsLost, wetDays;
+        public WallKind wallLevelBefore;   // while a wider ring is being built, the old one still stands
+        public WallKind WallLevel { get { var k = WallKind.None; foreach (var w in walls) if (w.kind > k) k = w.kind; return walls.Count > 0 && k == WallKind.None ? wallLevelBefore : k; } }
         public int Count { get { int c = 0; foreach (var h in households) c += h.members.Count; return c; } }
         public IEnumerable<Person> People() { foreach (var h in households) foreach (var p in h.members) yield return p; }
     }
@@ -73,6 +79,7 @@ namespace Terrarium
         public bool[] known;               // blocks someone has seen
         public float[] floods;             // blocks where floods drove the tribe out
         public float T(Trait t) => traits[(int)t];
+        public void T_Add(Trait t, float d) => traits[(int)t] = Mathf.Clamp01(traits[(int)t] + d);   // temperament drifts with what happens to a people
         public int Count { get { int c = 0; foreach (var b in bands) c += b.Count; return c; } }
     }
 
@@ -352,6 +359,12 @@ namespace Terrarium
             {
                 int j = land.Index(b.camp + new Vector2(Mathf.Cos(k), Mathf.Sin(k)) * 60);
                 if (land.fire[j] > 1) burning = true;
+            }
+            // a village under water for days gives up and rebuilds on higher ground, and remembers why
+            if (b.settled && st != null)
+            {
+                b.wetDays = land.water[here] > .3f ? b.wetDays + 1 : Mathf.Max(0, b.wetDays - 1);
+                if (b.wetDays > 10) { Abandon(t, b, day); return; }
             }
             if ((flood || burning) && !b.moving && !b.settled)
             {

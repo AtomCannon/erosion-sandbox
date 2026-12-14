@@ -54,8 +54,41 @@ namespace Terrarium
                     if (st != null && st.kind[st.Cell(land.Center(j))] != 0 && !OwnField(self, j)) continue;
                     arable += (.4f + .6f * Mathf.Clamp01(land.organic[j])) * (1 - .4f * (land.broad[j] + land.conifer[j])) * (1 - land.slope[j] * 3);
                 }
-            return CampScore(t, self, i, false) * .5f + Mathf.Log(1 + arable) * 3f;
+            float above = 99; for (int y = Math.Max(0, y0 - 3); y <= Math.Min(G - 1, y0 + 3); y++) for (int x = Math.Max(0, x0 - 3); x <= Math.Min(G - 1, x0 + 3); x++)
+                { int j = y * G + x; if (land.IsShallowWater(j)) above = Mathf.Min(above, land.height[i] - land.height[j] - land.water[j]); }
+            float flood = Mathf.Clamp01((6 - above) / 6f) * 4 + t.floods[i] * 3;   // a village lasts generations: it wants to sit well above the water
+            return CampScore(t, self, i, false) * .5f + Mathf.Log(1 + arable) * 3f - flood;
         }
+        /// <summary>Floodwater has taken the village: its houses and fields are left to the water and it starts
+        /// again on higher ground, with whatever grain was saved.</summary>
+        void Abandon(Tribe t, Band b, int day)
+        {
+            int here = land.Index(b.camp);
+            int G = land.G, x0 = here % G, y0 = here / G, r = BlocksFor(1200);
+            for (int y = Math.Max(0, y0 - r); y <= Math.Min(G - 1, y0 + r); y++)
+                for (int x = Math.Max(0, x0 - r); x <= Math.Min(G - 1, x0 + r); x++)
+                    t.floods[y * G + x] += Mathf.Clamp01((land.height[here] + 8 - land.height[y * G + x]) / 8f);   // this ground and anything as low
+            foreach (var bl in b.buildings)
+            {
+                int bx = (int)bl.pos.x, by = (int)bl.pos.y;
+                for (int y = by - 3; y <= by + 3; y++) for (int x = bx - 3; x <= bx + 3; x++)
+                {
+                    if (x < 0 || y < 0 || x >= st.N || y >= st.N) continue;
+                    int j = y * st.N + x; if (st.kind[j] == (byte)Ground.Floor || st.kind[j] == (byte)Ground.Yard) st.SetKind(j, Ground.Wild);
+                }
+            }
+            foreach (var f in b.fields) st.RemoveField(f);
+            foreach (var h in b.households) h.house = null;
+            b.buildings.Clear(); b.fields.Clear(); b.projects.Clear(); b.walls.Clear(); b.towers.Clear(); b.wetDays = 0;
+            b.food *= .6f;
+            string old = b.name;
+            int to = FarmSite(t, b, here, BlocksFor(5000), BlocksFor(600));
+            if (to < 0) to = BestCamp(t, b, here, BlocksFor(6000), BlocksFor(800));
+            if (to < 0) { b.settled = false; return; }
+            Settle(t, b, to, false);
+            chronicle?.Invoke($"Floodwater drowned the village of the {old}; they rebuilt on higher ground as the {b.name}");
+        }
+
         bool OwnField(Band self, int block) => self != null && st.fieldOf[st.Cell(land.Center(block))] is ushort f && f > 0 && st.fields[f]?.village == self;
 
         int FarmSite(Tribe t, Band self, int around, int radius, int minDist)
@@ -350,6 +383,7 @@ namespace Terrarium
                 b.harvest = 0;
             }
             if (day % 10 == 0) PlanVillage(t, b, day);
+            if (day % 20 == 7) PlanDefence(t, b, day);
         }
 
         float FieldHa(Band b) { float a = 0; foreach (var f in b.fields) a += f.Ha; return a; }

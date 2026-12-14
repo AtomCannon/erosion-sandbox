@@ -173,6 +173,13 @@ namespace Terrarium
                     if (!Screen(cam, World(b.camp, 1), out var sp)) continue;
                     float r = (4.5f + 1.4f * Mathf.Sqrt(b.Count)) * px;
                     var c = t.color; c.a = 1;
+                    if (b.settled && b.WallLevel != WallKind.None)
+                    {
+                        // walled: a heavier ring, stone light grey, timber brown
+                        var wk = b.WallLevel; var wcol = wk == WallKind.Stone ? new Color(.85f, .85f, .82f) : wk == WallKind.Palisade ? new Color(.72f, .55f, .36f) : new Color(.55f, .48f, .38f);
+                        Ring(sp, r + 6 * px, (wk == WallKind.Stone ? 3 : 2) * px, new Color(0, 0, 0, .55f)); Ring(sp, r + 6 * px, (wk == WallKind.Stone ? 2.2f : 1.4f) * px, wcol);
+                    }
+                    foreach (var tw in b.towers) if (Screen(cam, World(tw.pos, 1), out var tp)) { Disc(tp, 3.2f * px, new Color(0, 0, 0, .6f)); Disc(tp, 2.2f * px, tw.stone ? new Color(.85f, .85f, .82f) : new Color(.72f, .55f, .36f)); }
                     if (b.settled) { Diamond(sp, r + 2 * px, new Color(0, 0, 0, .6f)); Diamond(sp, r, c); Diamond(sp, r * .45f, Color.Lerp(c, Color.white, .6f)); }
                     else { Ring(sp, r + 1.5f * px, 3.5f * px, new Color(0, 0, 0, .55f)); Ring(sp, r, 2.2f * px, c); if (b.moving) Disc(sp, 2 * px, c); }
                 }
@@ -393,7 +400,7 @@ namespace Terrarium
                 }
             }
             GUILayout.Space(8);
-            GUILayout.Label("Diamonds are villages, rings are camps. Moving arcs are people on the road: gold traders, green carriers of food, pale beggars, red raiders. Triangles are ore a people has found (green copper, grey tin, rust iron, gold, white flint, black coal), ringed where it is mined; grey specks are test pits that found nothing. C hides this view.", cardText);
+            GUILayout.Label("Diamonds are villages, rings are camps. Moving arcs are people on the road: gold traders, green carriers of food, pale beggars, red raiders. A ring round a village is its wall (brown timber, grey stone), small dots its towers. Triangles are ore a people has found (green copper, grey tin, rust iron, gold, white flint, black coal), ringed where it is mined; grey specks are test pits that found nothing. C hides this view.", cardText);
             GUILayout.EndArea();
             GUI.matrix = old;
         }

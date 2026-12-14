@@ -146,6 +146,7 @@ namespace Terrarium
                     else if (r.war && day - r.warSince > 240 && R() < .04f + .12f * caution + .02f * r.dead)
                     {
                         r.war = false; r.standing = -.3f;
+                        A.T_Add(Trait.Caution, .05f); B.T_Add(Trait.Caution, .05f);
                         Note(r, $"The {A.name} and the {B.name} have made peace after {r.dead} deaths");
                     }
                     if (r.war && day - r.lastRaid > 70 - 40 * r.aggressor.T(Trait.Aggression))
@@ -193,7 +194,7 @@ namespace Terrarium
             {
                 if (to.households.Count == 0) return;
                 float att = j.people.Count * (.6f + from.tribe.T(Trait.Aggression)) * (.8f + .4f * R());
-                float def = Men(to) * (.6f + to.tribe.T(Trait.Caution)) * (to.settled ? 1.25f : 1f) * (.8f + .4f * R());
+                float def = Men(to) * (.6f + to.tribe.T(Trait.Caution)) * (to.settled ? 1.25f : 1f) * DefenceFactor(to) * (.8f + .4f * R());
                 bool won = att > def;
                 int theirDead = won ? 1 + (int)(R() * 2.5f) : (int)(R() * 1.6f), ourDead = won ? (int)(R() * 1.3f) : 1 + (int)(R() * 2);
                 theirDead = Kill(to, theirDead, false); ourDead = KillRaiders(j, ourDead);
@@ -204,7 +205,8 @@ namespace Terrarium
                     to.food -= loot; from.food += loot;
                     Note(r, $"Raiders of the {from.name} fell on the {to.name}, carried off food" + (theirDead > 0 ? $" and killed {theirDead}" : ""));
                 }
-                else Note(r, $"The {to.name} drove off raiders of the {from.name}" + (ourDead > 0 ? $"; {ourDead} raiders fell" : ""));
+                else Note(r, $"The {to.name} drove off raiders of the {from.name}" + (ourDead > 0 ? $"; {ourDead} raiders fell" : "") + (to.WallLevel >= WallKind.Palisade ? " at their walls" : ""));
+                AfterRaid(r, from, to, won, today);
             };
         }
 
