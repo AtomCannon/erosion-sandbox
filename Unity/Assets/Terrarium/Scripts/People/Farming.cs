@@ -80,6 +80,8 @@ namespace Terrarium
             }
             foreach (var f in b.fields) st.RemoveField(f);
             foreach (var h in b.households) h.house = null;
+            foreach (var w in b.walls) if (w.kind != WallKind.None && !w.gate) ruins.Add(w);
+            ruins.AddRange(b.oldWalls); b.oldWalls.Clear();
             b.buildings.Clear(); b.fields.Clear(); b.projects.Clear(); b.walls.Clear(); b.towers.Clear(); b.wetDays = 0;
             b.food *= .6f;
             string old = b.name;
@@ -431,7 +433,7 @@ namespace Terrarium
                 }
             }
             // a daughter village when this one is crowded or has no more good land near
-            if (b.Count > 60 && b.households.Count >= 8 && day - b.campSince > 365)
+            if (b.Count > DaughterAt(t, b) && b.households.Count >= 8 && day - b.campSince > 365)
             {
                 int to = FarmSite(t, b, land.Index(b.camp), BlocksFor(6000), BlocksFor(2500));
                 if (to >= 0)

@@ -10,6 +10,7 @@ namespace Terrarium
     public sealed class WallPiece
     {
         public Vector2 a, b; public WallKind kind; public bool gate;
+        public float cond = 1;             // 1 standing and kept .. falling down, rubble
         public Vector2 Mid => (a + b) * .5f;
         public float Yaw => Mathf.Atan2(b.x - a.x, b.y - a.y);
     }
@@ -96,6 +97,8 @@ namespace Terrarium
         void PlanRing(Band b)
         {
             b.wallLevelBefore = b.WallLevel;
+            // the old ring stands until it is taken down, piece by piece
+            foreach (var w in b.walls) if (w.kind != WallKind.None && !w.gate) b.oldWalls.Add(w);
             b.walls.Clear();
             float r0 = CoreRadius(b); b.wallRadius = r0;
             const int K = 40;

@@ -352,7 +352,7 @@ namespace Terrarium
         static Color StanceColor(Relation r) => r.Stance == Stance.AtWar ? War : r.Stance == Stance.Hostile ? new Color(1f, .6f, .3f)
             : r.Stance == Stance.Allied || r.Stance == Stance.Friendly ? Kin : r.trading ? Trade : Quiet;
 
-        static readonly string[] TraitShort = { "Fierce", "Wary", "Toil", "Trade", "Curious", "Custom", "Sea" };
+        static readonly string[] TraitShort = { "Fierce", "Wary", "Toil", "Trade", "Curious", "Custom", "Sea", "Unity" };
 
         void OnGUI()
         {
@@ -403,7 +403,7 @@ namespace Terrarium
             panelRect = new Rect(W - pw - 14, 52, pw, ph);
             GUI.Box(panelRect, GUIContent.none, box);
             GUILayout.BeginArea(new Rect(panelRect.x + 14, panelRect.y + 10, pw - 22, ph - 16));
-            GUILayout.Label("PEOPLES", new GUIStyle(cardHead) { fontSize = 11, normal = { textColor = new Color(.30f, .76f, .78f) } });
+            GUILayout.Label("CIVILIZATIONS", new GUIStyle(cardHead) { fontSize = 11, normal = { textColor = new Color(.30f, .76f, .78f) } });
             cardScroll = GUILayout.BeginScrollView(cardScroll, false, false, GUIStyle.none, GUIStyle.none);
             float cw = pw - 34;
             foreach (var t in soc.tribes)
@@ -419,10 +419,11 @@ namespace Terrarium
                 string lead = c.leader != null ? $"Led by {c.leader.name}, {c.title}" : "No leader";
                 GUI.Label(new Rect(sub.x, sub.y, sub.width, 15), $"{t.era} · {t.Count} people · {villages} villages, {t.bands.Count - villages} camps", cardText);
                 GUI.Label(new Rect(sub.x, sub.y + 15, sub.width, 15), $"{lead} · worship {Society.FaithNames[(int)c.faith]}", cardText);
-                // temperament: seven small bars, with the number out of 100
+                // temperament: a small bar per trait, with the number out of 100
                 var tr = GUILayoutUtility.GetRect(cw, 32);
-                float bw = (tr.width - 6 * 4) / 7f;
-                for (int k = 0; k < 7; k++)
+                int nt = Mathf.Min(t.traits.Length, TraitShort.Length);
+                float bw = (tr.width - (nt - 1) * 4) / nt;
+                for (int k = 0; k < nt; k++)
                 {
                     var br = new Rect(tr.x + k * (bw + 4), tr.y + 15, bw, 5);
                     Fill(br, new Color(1, 1, 1, .1f));

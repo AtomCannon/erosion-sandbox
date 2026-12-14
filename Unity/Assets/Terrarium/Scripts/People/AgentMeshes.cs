@@ -363,6 +363,61 @@ namespace Terrarium
             return b.Make("Shrine");
         }
 
+        /// <summary>A cremation ground, 1 across: a ring of low kerb stones around a scorched floor and a stacked pyre.</summary>
+        public static Mesh PyreGround()
+        {
+            var b = new B();
+            for (int i = 0; i < 18; i++)
+            {
+                float a = i * Mathf.PI * 2 / 18;
+                b.Box(new Vector3(Mathf.Cos(a) * .44f, .02f, Mathf.Sin(a) * .44f), new Vector3(.06f, .04f, .05f), .75f);
+            }
+            b.Box(new Vector3(0, .004f, 0), new Vector3(.62f, .008f, .62f), .18f);              // burnt ground
+            for (int k = 0; k < 4; k++)                                                          // the pyre: crossed logs
+                b.Box(new Vector3(0, .02f + k * .035f, 0), k % 2 == 0 ? new Vector3(.24f, .03f, .05f) : new Vector3(.05f, .03f, .24f), .4f);
+            return b.Make("PyreGround");
+        }
+
+        /// <summary>A stone ship, 1 long: standing stones set in the outline of a boat, tallest at stem and stern.</summary>
+        public static Mesh ShipSetting()
+        {
+            var b = new B();
+            const int K = 20;
+            for (int i = 0; i < K; i++)
+            {
+                float a = i * Mathf.PI * 2 / K, z = Mathf.Cos(a) * .5f, x = Mathf.Sin(a) * .17f * (1 - Mathf.Pow(Mathf.Abs(Mathf.Cos(a)), 3) * .9f);
+                float h = .05f + .09f * Mathf.Pow(Mathf.Abs(Mathf.Cos(a)), 4);
+                b.Box(new Vector3(x, h * .5f, z), new Vector3(.035f, h, .035f), .72f + (i % 3) * .05f);
+            }
+            return b.Make("ShipSetting");
+        }
+
+        /// <summary>A stone row, 1 long: standing stones in a line toward the sunrise, smaller as it goes.</summary>
+        public static Mesh StoneRow()
+        {
+            var b = new B();
+            for (int r = -1; r <= 1; r += 2)
+                for (int i = 0; i < 9; i++)
+                {
+                    float z = -.5f + i * .125f, h = .16f - i * .013f;
+                    b.Box(new Vector3(r * .07f, h * .5f, z), new Vector3(.04f, h, .03f), .74f + (i % 2) * .06f);
+                }
+            return b.Make("StoneRow");
+        }
+
+        /// <summary>A sky platform, 1 across: a raised timber platform where the dead are laid out under the sky.</summary>
+        public static Mesh SkyPlatform()
+        {
+            var b = new B();
+            foreach (var x in new[] { -.16f, .16f })
+                foreach (var z in new[] { -.22f, .22f })
+                    b.Box(new Vector3(x, .14f, z), new Vector3(.03f, .28f, .03f), .5f);
+            b.Box(new Vector3(0, .29f, 0), new Vector3(.4f, .025f, .52f), .55f);
+            b.Box(new Vector3(0, .31f, 0), new Vector3(.12f, .02f, .3f), .7f);                  // a bundle wrapped in hide
+            b.Box(new Vector3(0, .38f, .26f), new Vector3(.02f, .16f, .02f), .45f);              // a pole with feathers
+            return b.Make("SkyPlatform");
+        }
+
         /// <summary>A stone temple, 1 long: a stepped platform, a ring of columns and a pitched stone roof.</summary>
         public static Mesh Temple()
         {

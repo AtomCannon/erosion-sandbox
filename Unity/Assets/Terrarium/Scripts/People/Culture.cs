@@ -4,13 +4,16 @@ using UnityEngine;
 namespace Terrarium
 {
     public enum Faith { Mothers, SkyFather, RiverSpirits, Sun, Ancestors, Forest, Mountain }
-    public enum MonumentKind { Barrow, StoneCircle, Shrine, Temple }
+    public enum MonumentKind { Barrow, StoneCircle, Shrine, Temple, PyreGround, ShipSetting, StoneRow, SkyPlatform }
+    /// <summary>How a people lays its dead to rest. Their funerary monuments follow from it.</summary>
+    public enum Burial { Mound, Cremation, UnderFloor, Sunrise, Water, Sky }
 
     /// <summary>Who a people are, beyond numbers: their faith and how devoted they are, their customs,
     /// how they dress, who leads them, their emblem, and the story of what has happened to them.</summary>
     public sealed class Culture
     {
         public Faith faith; public string god; public float devotion;
+        public Burial burial;
         public readonly List<string> customs = new List<string>();
         public string dress, hair, adorn;
         public Person leader; public string title = ""; public int leaderSince;
@@ -33,7 +36,47 @@ namespace Terrarium
     public sealed partial class Society
     {
         public static readonly string[] FaithNames = { "the Mothers of the earth", "the Sky Father", "the river spirits", "the Sun", "the ancestors", "the spirits of the forest", "the mountain" };
-        public static readonly string[] MonumentNames = { "burial mound", "stone circle", "shrine", "temple" };
+        public static readonly string[] MonumentNames = { "burial mound", "stone circle", "shrine", "temple", "cremation ground", "stone ship", "stone row", "sky platform" };
+        public static readonly string[] BurialWords =
+        {
+            "the dead are buried under long mounds of earth with their goods",
+            "the dead are burned on a pyre and their ashes given to the wind",
+            "the dead are buried under the floor of the family's house",
+            "the dead are laid in graves facing the sunrise",
+            "the dead are sent out on the water in their boats",
+            "the dead are laid out on high platforms under the open sky"
+        };
+        /// <summary>The monument a people raises for its dead, if any.</summary>
+        static MonumentKind? FuneraryKind(Burial b) => b switch
+        {
+            Burial.Mound => MonumentKind.Barrow, Burial.Cremation => MonumentKind.PyreGround, Burial.Sunrise => MonumentKind.StoneRow,
+            Burial.Water => MonumentKind.ShipSetting, Burial.Sky => MonumentKind.SkyPlatform, _ => (MonumentKind?)null
+        };
+
+        /// <summary>The way of burial that fits a faith (and a people at home on the water).</summary>
+        Burial BurialFor(Tribe t, Faith f)
+        {
+            float r = R();
+            switch (f)
+            {
+                case Faith.Ancestors: return r < .6f ? Burial.UnderFloor : Burial.Mound;
+                case Faith.Mothers: return r < .7f ? Burial.Mound : Burial.UnderFloor;
+                case Faith.Sun: return r < .55f ? Burial.Sunrise : Burial.Cremation;
+                case Faith.SkyFather: return r < .5f ? Burial.Sky : Burial.Cremation;
+                case Faith.RiverSpirits: return t.T(Trait.Seafaring) > .5f && r < .6f ? Burial.Water : Burial.Cremation;
+                case Faith.Forest: return r < .5f ? Burial.Sky : Burial.Mound;
+                default: return r < .6f ? Burial.Mound : Burial.Cremation;   // the mountain: stone cairns over the dead
+            }
+        }
+
+        /// <summary>Rewrite the burial custom after the faith changes, so what they say matches what they build.</summary>
+        void FitCustoms(Tribe t)
+        {
+            var c = t.culture;
+            c.burial = BurialFor(t, c.faith);
+            c.customs.RemoveAll(x => x.StartsWith("the dead "));
+            c.customs.Add(BurialWords[(int)c.burial]);
+        }
 
         public int Year => Mathf.FloorToInt(Now / 365f) + 1;
         public void Hist(Tribe t, string s) { t.culture.history.Add($"Year {Year}: {s}"); if (t.culture.history.Count > 60) t.culture.history.RemoveAt(0); }
@@ -58,12 +101,12 @@ namespace Terrarium
             if (t.T(Trait.Caution) > .6f) pool.Add("no one sleeps outside the camp without a fire and a watch");
             if (t.T(Trait.Tradition) > .6f) pool.Add("the old songs are sung word for word at every midwinter fire");
             if (t.T(Trait.Curiosity) > .6f) pool.Add("each youth spends a summer wandering alone before being counted an adult");
-            if (t.T(Trait.Seafaring) > .6f) pool.Add("the dead are sent out on the water in their boats");
+            if (t.T(Trait.Seafaring) > .6f) pool.Add("no boat goes out before a gift is dropped into the water");
             if (t.T(Trait.Industry) > .6f) pool.Add("a family's worth is told by its stores, shown at the harvest feast");
             pool.Add(t.farming ? "the first sheaf of the harvest is burned for " + FaithNames[(int)c.faith] : "the first kill of the year is shared with every hearth");
-            pool.Add(c.faith == Faith.Ancestors ? "the dead are buried under the floor of the family's house" : c.faith == Faith.Sun ? "the dead are laid out facing the sunrise" : "the dead are burned and their ashes given to the wind");
             pool.Add("marriages are made at the spring gathering, " + (R() < .5f ? "and the bride's family keeps the first child's name" : "sealed by an exchange of knives"));
-            while (c.customs.Count < 3 && pool.Count > 0) { int k = (int)(R() * pool.Count); c.customs.Add(pool[k]); pool.RemoveAt(k); }
+            while (c.customs.Count < 2 && pool.Count > 0) { int k = (int)(R() * pool.Count); c.customs.Add(pool[k]); pool.RemoveAt(k); }
+            FitCustoms(t);
             // dress: furs in the cold, hides for hunters, woven cloth for farmers
             float tmean = land.MeanTempAt(home);
             string dye = ColourWord(t.color);
@@ -139,6 +182,7 @@ namespace Terrarium
                 var r = Rel(t, o);
                 if (!r.trading || o.culture.devotion < c.devotion + .3f || R() > .04f) continue;
                 c.faith = o.culture.faith; c.god = o.culture.god;
+                FitCustoms(t);
                 string news = $"The {t.name} have taken up the worship of {FaithNames[(int)c.faith]} from the {o.name}";
                 Hist(t, news); chronicle?.Invoke(news);
                 break;
@@ -152,15 +196,20 @@ namespace Terrarium
         {
             var c = t.culture;
             if (!b.settled || b.Count < 18 || c.devotion < .5f) return;
-            foreach (var pr in b.projects) if (pr.what.Contains("mound") || pr.what.Contains("circle") || pr.what.Contains("shrine") || pr.what.Contains("temple")) return;
+            foreach (var pr in b.projects) if (System.Array.IndexOf(MonumentNames, pr.what) >= 0) return;
             int have = 0; foreach (var bl in b.buildings) if (bl.type == BuildingType.Monument) have++;
             if (have >= 1 + (day - b.founded) / (365 * 5)) return;
             float need = 0; foreach (var p in b.People()) need += p.Need;
             if (b.food < need * 250) return;
             bool stone = false; int ci = land.Index(b.camp); for (int k = 0; k < 9 && !stone; k++) { int j = Mathf.Clamp(ci + (k % 3 - 1) * 4 + (k / 3 - 1) * 4 * land.G, 0, land.rock.Length - 1); if (land.bare[j] > .5f) stone = true; }
-            MonumentKind kind = (t.techs & Tech.Masonry) != 0 && b.Count > 35 && c.devotion > .6f ? MonumentKind.Temple
-                              : c.devotion > .7f && R() < .5f ? MonumentKind.Shrine : stone && R() < .6f ? MonumentKind.StoneCircle : MonumentKind.Barrow;
-            if (have > 0 && kind == MonumentKind.Barrow && R() < .5f) kind = MonumentKind.Shrine;
+            // first a place for the dead, in the way their custom says; then places of worship
+            bool haveDead = false; var fk = FuneraryKind(c.burial);
+            foreach (var bl in b.buildings) if (bl.type == BuildingType.Monument && fk.HasValue && bl.sub == (int)fk.Value) haveDead = true;
+            MonumentKind kind;
+            if (fk.HasValue && !haveDead && (fk.Value != MonumentKind.StoneRow && fk.Value != MonumentKind.ShipSetting || stone || R() < .4f)) kind = fk.Value;
+            else if ((t.techs & Tech.Masonry) != 0 && b.Count > 35 && c.devotion > .6f) kind = MonumentKind.Temple;
+            else if ((c.faith == Faith.Sun || c.faith == Faith.SkyFather || c.faith == Faith.Mothers) && stone && R() < .6f) kind = MonumentKind.StoneCircle;
+            else kind = MonumentKind.Shrine;
             // something precious for the image in the shrine or temple
             string material = null; var g = b.goods;
             if (kind == MonumentKind.Shrine || kind == MonumentKind.Temple)
@@ -172,14 +221,17 @@ namespace Terrarium
             var bl2 = PlaceBuilding(b, BuildingType.Monument, null);
             if (bl2 == null) return;
             bl2.sub = (int)kind; bl2.material = material;
-            bl2.lengthM = kind == MonumentKind.Barrow ? 16 : kind == MonumentKind.StoneCircle ? 22 : kind == MonumentKind.Shrine ? 9 : 18;
-            float labour = (kind == MonumentKind.Barrow ? 220 : kind == MonumentKind.StoneCircle ? 320 : kind == MonumentKind.Shrine ? 140 : 1100) * (1.2f - .4f * t.T(Trait.Industry));
+            bl2.lengthM = kind switch { MonumentKind.Barrow => 16, MonumentKind.StoneCircle => 22, MonumentKind.Shrine => 9, MonumentKind.Temple => 18,
+                                        MonumentKind.PyreGround => 12, MonumentKind.ShipSetting => 24, MonumentKind.StoneRow => 30, _ => 8 };
+            float labour = kind switch { MonumentKind.Barrow => 220, MonumentKind.StoneCircle => 320, MonumentKind.Shrine => 140, MonumentKind.Temple => 1100,
+                                         MonumentKind.PyreGround => 60, MonumentKind.ShipSetting => 260, MonumentKind.StoneRow => 280, _ => 50 } * (1.2f - .4f * t.T(Trait.Industry));
             string name = MonumentNames[(int)kind];
             b.projects.Add(new Project { what = name, labour = labour, site = bl2.pos, done = () =>
             {
                 Finish(b, bl2);
                 c.devotion = Mathf.Min(1, c.devotion + .08f); c.monuments++;
-                string news = $"The {b.name} raised a {name} to {FaithNames[(int)c.faith]}" + (material != null ? $", with an image of {material}" : "");
+                bool funerary = FuneraryKind(c.burial) == kind;
+                string news = funerary ? $"The {b.name} made a {name} for their dead" : $"The {b.name} raised a {name} to {FaithNames[(int)c.faith]}" + (material != null ? $", with an image of {material}" : "");
                 Hist(t, news); Say(news, bl2.pos);
             } });
         }

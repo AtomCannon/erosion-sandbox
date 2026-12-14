@@ -25,7 +25,7 @@ Shader "Terrarium/Water"
                 float2 vel : TEXCOORD3;
             };
 
-            float sf(int2 q, float s0) { float4 e = tload(_TD, q); return (e.y - e.x) > 0.004 ? e.y : s0; }
+            float sf(int2 q, float s0) { float4 e = tload(_TD, q); return (e.y - e.x) > 0.0015 ? e.y : s0; }
 
             v2f vert(appdata v)
             {
@@ -35,7 +35,9 @@ Shader "Terrarium/Water"
                 int2 p = int2(cell);
                 float4 w = tload(_TW, p), e = tload(_TD, p);
                 float d = w.x, y = e.y;
-                if (d <= 0.004)
+                // a thin film on a slope still counts as wet, so a trickle reads as one ribbon of water
+                // instead of beads where every other cell dips just under the cut-off
+                if (d <= 0.0008)
                 {
                     // dry vertex: pull to a wet neighbour's level so shorelines stay smooth
                     float m = -1e3;
@@ -43,7 +45,7 @@ Shader "Terrarium/Water"
                         for (int i = -1; i <= 1; i++)
                         {
                             float4 q = tload(_TD, p + int2(i, j) * s);
-                            if (q.y - q.x > 0.004) m = max(m, q.y);
+                            if (q.y - q.x > 0.0008) m = max(m, q.y);
                         }
                     y = m > -1e2 ? m : e.x - 0.25;
                 }
@@ -114,6 +116,13 @@ Shader "Terrarium/Water"
                     float snowOn = smoothstep(0.55, 0.9, i.wv.w) * smoothstep(0.35, 0.7, inz + 0.15);
                     float3 icol = lerp(clear, white, max(snowOn, 0.25)) * (1 - cr * 0.6) + float3(0.9, 0.95, 1) * spc * 0.5;
                     col = lerp(col, icol, ic * 0.9); al = lerp(al, 0.9, ic);
+                }
+                if (_TWaterView > 2.5)
+                {
+                    // the strategic map: water as an inked wash, deeper blue offshore, no glare
+                    float3 mc = lerp(float3(0.42, 0.56, 0.58), float3(0.25, 0.40, 0.48), smoothstep(1, 30, vD));
+                    mc *= 0.94 + 0.06 * tnoise(xz * 0.4);
+                    return float4(toOut(mc), smoothstep(0.0015, 0.12, vD) * 0.92);
                 }
                 if (_TWaterView > 0.5)
                 {

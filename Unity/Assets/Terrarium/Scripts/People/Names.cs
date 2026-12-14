@@ -18,6 +18,10 @@ namespace Terrarium
             return char.ToUpperInvariant(s[0]) + s.Substring(1);
         }
 
+        static Rng ui;
+        /// <summary>A civilization name for the founding screen, from its own random stream.</summary>
+        public static string TribeName() { if (ui == null) ui = new Rng(System.Environment.TickCount); return Tribe(ui); }
+
         public static string Person(Rng r, bool female)
         {
             string s = Pick(On, r) + Pick(Mid, r) + (female ? Pick(new[] { "a", "i", "e", "ia", "wen", "ys" }, r) : Pick(new[] { "o", "an", "ek", "ur", "as", "orn" }, r));

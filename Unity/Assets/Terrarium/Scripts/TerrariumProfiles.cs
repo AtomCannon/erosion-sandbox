@@ -100,7 +100,7 @@ namespace Terrarium
         Tribe profile; int profileTab;
         Vector2 cardScroll, profileScroll, pressAt; bool pressed;
         Texture2D whiteTex; Texture2D[] ramps; Texture2D[] shapes;
-        GUIStyle cardTitle, para, statK, statV, keySmall, nodeName, nodeState, tab, solid;
+        GUIStyle cardTitle, para, statK, statV, keySmall, nodeName, nodeState, tabStyle, solid;
         float keyH = 120;
 
         // ---------------------------------------------------------------- picking
@@ -146,7 +146,7 @@ namespace Terrarium
             keySmall = new GUIStyle(label) { fontSize = 11, wordWrap = false, padding = new RectOffset(0, 0, 1, 1), normal = { textColor = Ink } };
             nodeName = new GUIStyle(label) { fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter, wordWrap = false, padding = new RectOffset(0, 0, 0, 0) };
             nodeState = new GUIStyle(label) { fontSize = 10, alignment = TextAnchor.UpperCenter, wordWrap = false, padding = new RectOffset(0, 0, 0, 0), normal = { textColor = Quiet } };
-            tab = new GUIStyle(skin.button) { fixedHeight = 26 };
+            tabStyle = new GUIStyle(skin.button) { fixedHeight = 26 };
             // cards are read, not glanced at: a nearly opaque panel
             solid = new GUIStyle(box);
             solid.normal.background = Round(32, 11, new Color(.05f, .062f, .075f, .95f), new Color(1, 1, 1, .1f));
@@ -208,8 +208,8 @@ namespace Terrarium
         {
             var obj = picked;
             float h = Mathf.Clamp(H - 74 - (showKey ? keyH + 12 : 0), 260, 820);
-            var r = new Rect(316, 60, 440, h);
-            uiRects.Add(r);
+            var r = new Rect(14, 60, 440, h);
+            Cover(r);
             GUILayout.BeginArea(r, solid);
             if (GUI.Button(new Rect(r.width - 42, 10, 28, 26), "×")) picked = null;
             cardScroll = GUILayout.BeginScrollView(cardScroll, false, false, GUIStyle.none, skin.verticalScrollbar);
@@ -416,12 +416,22 @@ namespace Terrarium
 
         void MonumentCard(Building bl, Band b)
         {
-            var t = b?.tribe; int k = Mathf.Clamp(bl.sub, 0, 3);
+            var t = b?.tribe; int k = Mathf.Clamp(bl.sub, 0, Society.MonumentNames.Length - 1);
             string name = Society.MonumentNames[k];
             Header(t, Upper1(name), b != null ? $"Of {b.name}, of the {t.name}" : "");
             string faith = t != null ? Society.FaithNames[(int)t.culture.faith] : "their gods";
-            string purpose = k == 0 ? "where the honoured dead are laid under a long earth mound" : k == 1 ? "a ring of standing stones where the people gather at the turning of the year"
-                           : k == 2 ? "a timber shrine where offerings are left" : "a stone temple, the work of many years";
+            string[] purposes =
+            {
+                "where the honoured dead are laid under a long earth mound",
+                "a ring of standing stones where the people gather at the turning of the year",
+                "a timber shrine where offerings are left",
+                "a stone temple, the work of many years",
+                "where the dead are burned on pyres and their ashes given to the wind",
+                "stones set in the shape of a boat, around graves, for the dead to sail on",
+                "a long row of standing stones that points to where the sun rises at midsummer, with the dead buried at its foot",
+                "a raised timber platform where the dead are laid out under the open sky"
+            };
+            string purpose = purposes[k];
             Para($"A {name} to {faith}: {purpose}." + (bl.material != null ? $" Inside stands an image made of {bl.material}." : "") + (bl.built ? "" : " It is still being raised."));
             Stat("Kind", Upper1(name));
             if (bl.material != null) Stat("Image", bl.material);
@@ -431,14 +441,15 @@ namespace Terrarium
         }
 
         // ---------------------------------------------------------------- a people's profile
-        static readonly string[] TraitNames = { "Aggression", "Caution", "Industry", "Trade", "Curiosity", "Tradition", "Seafaring" };
+        static readonly string[] TraitNames = { "Aggression", "Caution", "Industry", "Trade", "Curiosity", "Tradition", "Seafaring", "Cohesion" };
         static string TraitWord(int k, float v)
         {
             string[,] w =
             {
                 { "peaceable", "proud", "warlike" }, { "bold", "watchful", "cautious" }, { "easy-going", "steady", "hard-working" },
                 { "keep to themselves", "open to trade", "keen traders" }, { "set in their ways", "practical", "curious" },
-                { "ready to change", "respect custom", "bound by custom" }, { "wary of deep water", "fish from the shore", "at home on the water" }
+                { "ready to change", "respect custom", "bound by custom" }, { "wary of deep water", "fish from the shore", "at home on the water" },
+                { "spread out", "close-knit", "one great town" }
             };
             return w[k, v < .38f ? 0 : v < .66f ? 1 : 2];
         }
@@ -447,16 +458,16 @@ namespace Terrarium
         {
             var t = profile;
             // beside the card when one is open, else in the middle; clear of the peoples' cards on the right
-            float left = picked != null ? 316 + 440 + 12 : 316, right = W - (civ && civ.PanelRect.width > 0 ? 368 : 14);
-            float w = Mathf.Clamp(right - left, 560, 840), h = Mathf.Min(820, H - 110);
+            float left = picked != null ? 14 + 440 + 12 : 14, right = W - (civ && civ.PanelRect.width > 0 ? 368 : 14);
+            float w = Mathf.Clamp(right - left, 560, 840), h = Mathf.Min(820, H - 56 - BarSpace - 8);
             var r = new Rect(picked != null ? left : Mathf.Max(left, (left + right) / 2 - w / 2), 56, w, h);
-            uiRects.Add(r);
+            Cover(r);
             GUILayout.BeginArea(r, solid);
             if (GUI.Button(new Rect(r.width - 42, 10, 28, 26), "×")) profile = null;
             Header(t, "The " + t.name, $"{t.era} · {t.Count} people · {Villages(t)} villages, {t.bands.Count - Villages(t)} camps" + (t.bands.Count == 0 ? " · gone from the valley" : ""));
             GUILayout.BeginHorizontal();
             string[] tabs = { "Overview", "Technology", "History", "Settlements" };
-            for (int i = 0; i < tabs.Length; i++) if (GUILayout.Toggle(profileTab == i, tabs[i], tab)) { if (profileTab != i) profileScroll = Vector2.zero; profileTab = i; }
+            for (int i = 0; i < tabs.Length; i++) if (GUILayout.Toggle(profileTab == i, tabs[i], tabStyle)) { if (profileTab != i) profileScroll = Vector2.zero; profileTab = i; }
             GUILayout.EndHorizontal();
             profileScroll = GUILayout.BeginScrollView(profileScroll, false, false, GUIStyle.none, skin.verticalScrollbar);
             if (profileTab == 0) ProfileOverview(t, w - 60);
@@ -522,7 +533,7 @@ namespace Terrarium
                  (c.monuments > 0 ? $" They have raised {Plural(c.monuments, "monument", "monuments")}." : " They have raised no monuments yet."));
             foreach (var cu in c.customs) GUILayout.Label("•  " + Upper1(cu) + ".", para);
             Section("Temperament");
-            for (int k = 0; k < 7; k++)
+            for (int k = 0; k < t.traits.Length && k < TraitNames.Length; k++)
             {
                 var row = GUILayoutUtility.GetRect(w, 20);
                 GUI.Label(new Rect(row.x, row.y, 110, 20), TraitNames[k], statK);
@@ -687,6 +698,7 @@ namespace Terrarium
             new[] { new Color(0.80f, 0.92f, 0.55f), new Color(0.45f, 0.75f, 0.35f), new Color(0.25f, 0.62f, 0.28f), new Color(0.15f, 0.50f, 0.25f), new Color(0.08f, 0.38f, 0.26f), new Color(0.05f, 0.25f, 0.25f) },
             new[] { new Color(0.10f, 0.20f, 0.55f), new Color(0.15f, 0.65f, 0.85f), new Color(0.55f, 0.85f, 0.65f), new Color(0.95f, 0.90f, 0.30f), new Color(0.95f, 0.55f, 0.20f), new Color(0.90f, 0.25f, 0.15f) },
             new[] { new Color(0.45f, 0.35f, 0.80f), new Color(0.20f, 0.60f, 0.90f), new Color(0.30f, 0.80f, 0.70f), new Color(0.30f, 0.80f, 0.45f), new Color(0.95f, 0.85f, 0.30f), new Color(0.95f, 0.45f, 0.20f) },
+            new[] { new Color(0.10f, 0.35f, 0.30f), new Color(0.30f, 0.62f, 0.25f), new Color(0.90f, 0.85f, 0.30f), new Color(0.95f, 0.55f, 0.18f), new Color(0.80f, 0.22f, 0.15f), new Color(0.95f, 0.92f, 0.92f) },
         };
 
         Texture2D Ramp(int k)
@@ -770,13 +782,25 @@ namespace Terrarium
         {
             if (!showKey) { keyH = 0; return; }
             CardStyles();
-            var r = new Rect(316, H - keyH - 14, 304, keyH);
-            uiRects.Add(r);
+            var r = new Rect(14, H - keyH - 14, 304, keyH);
+            Cover(r);
             GUI.Box(r, GUIContent.none, solid);
             GUILayout.BeginArea(new Rect(r.x + 16, r.y + 6, r.width - 30, H));
             bool any = false;
             float half = 134;
-            if (mapView == 1)
+            if (mapView == 6)
+            {
+                any = true; KeyHead("Elevation");
+                float top = sim.Relief * 3.281f;
+                GUILayout.Label($"Height above the sea, with contour lines every {ContourFt():0} ft and a heavier line every {ContourFt() * 5:0} ft.", wrapSmall);
+                KeyRamp(5, "sea level", $"{top * .5f:#,0} ft", $"{top:#,0} ft");
+            }
+            else if (mapView == 7)
+            {
+                any = true; KeyHead("Strategic map");
+                GUILayout.Label("The valley drawn as an old map, straight from above: contours in brown ink, water in blue, forests stippled, and each civilization's ground washed in its colour. M goes back.", wrapSmall);
+            }
+            else if (mapView == 1)
             {
                 any = true;
                 KeyHead("Geology");
@@ -828,9 +852,9 @@ namespace Terrarium
             }
             if (civ && civ.visible)
             {
-                any = true; KeyHead("Peoples");
-                GUILayout.Label(civ.colourBy == 0 ? "Each people's ground is tinted in its colour, with borders; ground being fought over turns red."
-                              : civ.colourBy == 1 ? "Ground tinted by faith." : civ.colourBy == 2 ? "Ground tinted by how far each people has come." : "Ground in its natural colours.", wrapSmall);
+                any = true; KeyHead("Civilizations");
+                GUILayout.Label(civ.colourBy == 0 ? "Each civilization's ground is tinted in its colour, with borders; ground being fought over turns red."
+                              : civ.colourBy == 1 ? "Ground tinted by faith." : civ.colourBy == 2 ? "Ground tinted by how far each civilization has come." : "Ground in its natural colours.", wrapSmall);
                 if (civ.colourBy == 1)
                     for (int i = 0; i < 7; i += 2)
                     {
@@ -878,7 +902,7 @@ namespace Terrarium
             if (!any)
             {
                 KeyHead("Map key");
-                GUILayout.Label("The land in natural colours. Pick a map under View (soil, forest, geology, water, peoples) and its key appears here.", wrapSmall);
+                GUILayout.Label("The land in natural colours. Pick a map under Views (elevation, strategic, soil, forest, geology, water, civilizations) and its key appears here.", wrapSmall);
             }
             GUILayout.Label("K hides the key.", small);
             if (Event.current.type == EventType.Repaint) keyH = GUILayoutUtility.GetLastRect().yMax + 14;

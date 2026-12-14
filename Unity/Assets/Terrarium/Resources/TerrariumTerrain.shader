@@ -183,7 +183,7 @@ Shader "Terrarium/Terrain"
                     col = lerp(gm, lerp(gm, float3(0.9, 0.9, 0.88), 0.55), cover * (ore.x > 0 ? 0.4 : 1));
                     col = lerp(col, float3(0.40, 0.62, 0.80), smoothstep(0.05, 0.6, dw));
                 }
-                if (_TMapView > 1.5 && _TGeoView < 0.5)
+                if (_TMapView > 1.5 && _TMapView < 5.5 && _TGeoView < 0.5)
                 {
                     // soil and forest maps in flat colours; water stays blue
                     float4 so = _TO.SampleLevel(sampler_linear_clamp, guv, 0);
@@ -202,6 +202,69 @@ Shader "Terrarium/Terrain"
                     }
                     mc *= 0.88 + 0.12 * nz;
                     col = lerp(mc, float3(0.40, 0.62, 0.80), smoothstep(0.05, 0.6, dw));
+                }
+                float mapLit = 0;                                              // the map views light the land evenly, as a hillshade
+                if (_TMapView > 5.5 && _TGeoView < 0.5)
+                {
+                    float above = hh - _TSea;
+                    float ci = max(_TContour, 1);
+                    float c1 = above / ci, c5 = above / (ci * 5);
+                    float w1 = max(fwidth(c1), 1e-4), w5 = max(fwidth(c5), 1e-4);
+                    float l1 = 1 - smoothstep(0.5, 1.4, abs(frac(c1 + 0.5) - 0.5) / w1);   // a line about a pixel wide at any zoom
+                    float l5 = 1 - smoothstep(0.9, 2.0, abs(frac(c5 + 0.5) - 0.5) / w5);
+                    l1 *= saturate(1.6 - w1 * 2.5);                                      // where lines would crowd into a smear, let them go
+                    l5 *= saturate(1.6 - w5 * 2.5);
+                    float wet = smoothstep(0.05, 0.5, dw);
+                    float shore = (1 - smoothstep(0.6, 1.8, abs(dw - 0.15) / max(fwidth(dw), 1e-4))) * (1 - wet * 0.3);
+                    if (_TMapView < 6.5)
+                    {
+                        // elevation: a heat ramp from the sea up to the peaks, contoured
+                        float t = saturate(above / max(_TRelief, 1));
+                        float3 e0 = float3(0.10, 0.35, 0.30), e1 = float3(0.30, 0.62, 0.25), e2 = float3(0.90, 0.85, 0.30),
+                               e3 = float3(0.95, 0.55, 0.18), e4 = float3(0.80, 0.22, 0.15), e5 = float3(0.95, 0.92, 0.92);
+                        float f = t * 5; float3 ec = f < 1 ? lerp(e0, e1, f) : f < 2 ? lerp(e1, e2, f - 1) : f < 3 ? lerp(e2, e3, f - 2) : f < 4 ? lerp(e3, e4, f - 3) : lerp(e4, e5, f - 4);
+                        float3 ink = ec * 0.35;
+                        col = ec;
+                        col = lerp(col, ink, l1 * 0.55);
+                        col = lerp(col, ink * 0.6, l5 * 0.85);
+                        col = lerp(col, lerp(float3(0.30, 0.52, 0.72), float3(0.08, 0.20, 0.42), smoothstep(0.5, 25, dw)), wet);
+                        col = lerp(col, float3(0.04, 0.10, 0.20), shore * 0.7);
+                    }
+                    else
+                    {
+                        // strategic: an old surveyor's map on parchment, inked contours, stippled woods, hachured cliffs
+                        float t = saturate(above / max(_TRelief, 1));
+                        float paper = 0.92 + 0.08 * nz + 0.05 * (tnoise(xz * 0.021) - 0.5);
+                        float3 parch = lerp(float3(0.62, 0.60, 0.36), float3(0.74, 0.60, 0.38), smoothstep(0.0, 0.35, t));   // a faint green wash in the lowlands
+                        parch = lerp(parch, float3(0.66, 0.50, 0.32), smoothstep(0.45, 0.95, t));                         // browner uplands
+                        col = parch * paper;
+                        float3 ink = float3(0.22, 0.13, 0.06);
+                        // woods: a stipple of small rings where trees stand thick
+                        float woods = smoothstep(0.25, 0.55, pv.z + pv.w);
+                        float2 sc = xz * 0.22; float2 sid = floor(sc), sf = frac(sc) - 0.5;
+                        float2 jit = (float2(thash(sid + 0.13), thash(sid + 7.7)) - 0.5) * 0.45;
+                        float dd = length(sf - jit);
+                        float sw = max(fwidth(sc.x), 1e-4);
+                        float ring = (1 - smoothstep(0.5, 1.5, abs(dd - 0.2) / sw)) * saturate(1.5 - sw * 4);
+                        col = lerp(col, float3(0.24, 0.30, 0.14), woods * 0.22);
+                        col = lerp(col, float3(0.14, 0.20, 0.08), ring * woods * step(thash(sid + 3.1), 0.5 + 0.5 * woods) * 0.8);
+                        // hachures: short strokes on steep ground
+                        float steep = smoothstep(0.82, 0.55, n.y);
+                        float hc = (xz.x - xz.y) * 0.7; float hw = max(fwidth(hc), 1e-4);
+                        float hl = (1 - smoothstep(0.5, 1.3, abs(frac(hc) - 0.5) / hw)) * saturate(1.4 - hw * 3);
+                        col = lerp(col, ink, hl * steep * 0.45);
+                        col = lerp(col, ink, l1 * 0.35);
+                        col = lerp(col, ink, l5 * 0.7);
+                        // fields and paths: a faint red-brown, as a surveyor marks cultivation
+                        col = lerp(col, float3(0.55, 0.38, 0.22), smoothstep(0.3, 0.6, KindW(_TSt.SampleLevel(sampler_linear_clamp, guv, 0), 1)) * 0.25);
+                        float3 sea = lerp(float3(0.42, 0.56, 0.58), float3(0.25, 0.40, 0.48), smoothstep(1, 30, dw)) * paper;
+                        col = lerp(col, sea, wet);
+                        col = lerp(col, float3(0.10, 0.18, 0.26), shore * 0.8);
+                        // a darker vignette toward the map's edges, like old paper
+                        float2 eg = abs(guv - 0.5) * 2;
+                        col *= 1 - 0.28 * smoothstep(0.75, 1.0, max(eg.x, eg.y));
+                    }
+                    mapLit = 1;
                 }
                 if (_TCivView > 0.5)
                 {
@@ -233,6 +296,12 @@ Shader "Terrarium/Terrain"
                 if (dw > 0.02) lit += float3(0.75, 1, 0.95) * caus(xz) * 0.45 * exp(-dw * 0.4) * smoothstep(0.02, 0.15, dw) * sh;
                 lit += float3(1.0, 0.82, 0.35) * sparkle * 1.6 * (0.3 + 0.7 * dif * sh);
                 lit *= 0.82 + 0.18 * _TLight;
+                if (mapLit > 0.5)
+                {
+                    // even light from the northwest, as on a printed map: no night, no cloud shadow
+                    float3 hl = normalize(float3(-0.5, 0.75, 0.45));
+                    lit = col * (0.62 + 0.5 * saturate(dot(n, hl)));
+                }
                 lit += col * _TFlash;
                 // fire: glowing front and embers
                 if (xx.x > 0.02) lit += float3(1.0, 0.33, 0.05) * xx.x * (1.4 + 1.2 * tnoise(xz * 3 + _TT * 4)) * (0.7 + 0.3 * sin(_TT * 9 + n3 * 20));

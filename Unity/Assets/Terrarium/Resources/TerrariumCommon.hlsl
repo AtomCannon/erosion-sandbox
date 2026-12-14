@@ -19,9 +19,10 @@ float3 _TSun, _TGrass, _TView;   // _TView points from the scene toward the came
 float4 _TBrush;   // world x, z, radius, visible
 float _TMaxY;     // world height above every peak (shadow march stops there)
 float _TGeoView;
-float _TMapView;   // 0 natural, 2 soil pH, 3 soil fertility, 4 forest age, 5 tree type (geology has its own switch)
+float _TMapView;   // 0 natural, 2 soil pH, 3 soil fertility, 4 forest age, 5 tree type, 6 elevation, 7 strategic (geology has its own switch)
+float _TContour;   // contour interval in metres for the elevation and strategic maps
 float _TMapOre;    // geology: 0 shows every ore; 1..6 picks out one (flint, coal, iron, copper, tin, gold)
-float _TWaterView; // 0 natural, 1 flow speed and direction, 2 water temperature
+float _TWaterView; // 0 natural, 1 flow speed and direction, 2 water temperature, 3 drawn as on a map
 
 // colour ramps for the map views (the same stops are drawn in the map key)
 float3 ramp6(float t, float3 a, float3 b, float3 c, float3 d, float3 e, float3 f)

@@ -12,9 +12,10 @@ namespace Terrarium
     /// person, hut, house, campfire and animal on the live terrain.
     /// </summary>
     [RequireComponent(typeof(TerrariumSim))]
-    public sealed class PeopleWorld : MonoBehaviour
+    public sealed partial class PeopleWorld : MonoBehaviour
     {
         public bool people = true, wildlife = true;
+        [System.NonSerialized] public bool hideAgents;   // the strategic map shows places, not people and herds
         [Range(0, 8)] public int tribeCount = 4;     // used when a world is generated
         [Range(0, 8)] public int farmingTribes = 2;  // how many of them start as farmers
 
@@ -34,7 +35,7 @@ namespace Terrarium
             public float kind, minPx, maxBoost;
         }
         Layer persons, huts, fires, animals, houses, granaries, mineheads, banks, palisades, stoneWalls, gates, watchtowers, stoneTowers,
-              timberBridges, stoneBridges, kilns, smithies, markets, boats, barrows, circles, shrines, temples, idols;
+              timberBridges, stoneBridges, kilns, smithies, markets, boats, barrows, circles, shrines, temples, idols, pyres, ships, rows, platforms;
         readonly List<Layer> layers = new List<Layer>();
         readonly Vector4[] bridgeEnds = new Vector4[64];
 
@@ -67,6 +68,10 @@ namespace Terrarium
             shrines = MakeLayer(AgentMeshes.Shrine(), shader, 4, 7f, 5);
             temples = MakeLayer(AgentMeshes.Temple(), shader, 1, 9f, 5);
             idols = MakeLayer(AgentMeshes.Idol(), shader, 1, 3f, 6);
+            pyres = MakeLayer(AgentMeshes.PyreGround(), shader, 1, 8f, 4);
+            ships = MakeLayer(AgentMeshes.ShipSetting(), shader, 1, 10f, 4);
+            rows = MakeLayer(AgentMeshes.StoneRow(), shader, 1, 10f, 4);
+            platforms = MakeLayer(AgentMeshes.SkyPlatform(), shader, 1, 6f, 5);
             if (sim.N > 0) OnGenerated();
         }
 
@@ -165,6 +170,8 @@ namespace Terrarium
                 if (people && tribeCount > 0) Society.Found(tribeCount, Mathf.Min(farmingTribes, tribeCount));
                 Structures.Flush();
                 Ready = true; lastT = sim.SimTime;
+                History = new History();
+                Snapshot();
                 return;
             }
             Land.Refresh(false);
@@ -180,6 +187,7 @@ namespace Terrarium
                 if (wildlife) Wild.Day(phase, Society, Chronicle);
                 if (people) Society.Day(day, phase);
                 if (day % 15 == 0) Record(phase);
+                if (day % 365 == 0) Snapshot();
                 Structures.DecayWear(day);
                 if (day % 10 == 0) AskPlan();
             }
@@ -197,6 +205,19 @@ namespace Terrarium
         }
 
         // ---------------------------------------------------------------- drawing
+        /// <summary>A stretch of wall; its height follows its condition (flag 4..5 in the shader), ruins weathered grey-green.</summary>
+        void DrawWall(WallPiece w, bool ruin)
+        {
+            if (w.kind == WallKind.None) return;
+            var m = w.Mid; float yaw = w.Yaw;
+            float cond = Mathf.Clamp(w.cond, .05f, 1);
+            float flag = cond >= .999f ? 0 : 4 + cond * .999f;
+            if (w.gate) { if (!ruin) gates.list.Add(new Agent { a = new Vector4(m.x, m.y, yaw, 4.5f), b = new Vector4(.45f, .36f, .26f, flag) }); return; }
+            Color wc = w.kind == WallKind.Bank ? new Color(.42f, .36f, .26f) : w.kind == WallKind.Palisade ? new Color(.50f, .40f, .29f) : new Color(.62f, .60f, .56f);
+            if (ruin || cond < .7f) wc = Color.Lerp(wc, w.kind == WallKind.Stone ? new Color(.50f, .52f, .46f) : new Color(.34f, .36f, .24f), ruin ? .5f : .25f);
+            (w.kind == WallKind.Bank ? banks : w.kind == WallKind.Palisade ? palisades : stoneWalls).list.Add(new Agent { a = new Vector4(m.x, m.y, yaw, 4.1f), b = new Vector4(wc.r, wc.g, wc.b, flag) });
+        }
+
         static uint Hash(int a, int b) { uint h = (uint)a * 747796405u + (uint)b * 2891336453u; h ^= h >> 16; h *= 2246822519u; h ^= h >> 13; return h; }
         static float H01(int a, int b) => (Hash(a, b) & 0xffff) / 65535f;
 
@@ -205,6 +226,7 @@ namespace Terrarium
             if (!Ready) return;
             foreach (var L in layers) L.list.Clear();
             float t = sim.SimTime;
+            if (people) foreach (var w in Society.ruins) DrawWall(w, true);
             if (people)
                 foreach (var b in Society.AllBands)
                 {
@@ -228,8 +250,10 @@ namespace Terrarium
                         if (bl.type == BuildingType.Monument)
                         {
                             var mk = (MonumentKind)bl.sub;
-                            var mc = mk == MonumentKind.Barrow ? new Color(.36f, .42f, .24f) : mk == MonumentKind.StoneCircle ? new Color(.62f, .61f, .58f) : mk == MonumentKind.Shrine ? new Color(.52f, .41f, .30f) : new Color(.74f, .71f, .64f);
-                            (mk == MonumentKind.Barrow ? barrows : mk == MonumentKind.StoneCircle ? circles : mk == MonumentKind.Shrine ? shrines : temples)
+                            var mc = mk == MonumentKind.Barrow ? new Color(.36f, .42f, .24f) : mk == MonumentKind.Shrine || mk == MonumentKind.SkyPlatform ? new Color(.52f, .41f, .30f)
+                                   : mk == MonumentKind.Temple ? new Color(.74f, .71f, .64f) : new Color(.62f, .61f, .58f);
+                            (mk switch { MonumentKind.Barrow => barrows, MonumentKind.StoneCircle => circles, MonumentKind.Shrine => shrines, MonumentKind.Temple => temples,
+                                         MonumentKind.PyreGround => pyres, MonumentKind.ShipSetting => ships, MonumentKind.StoneRow => rows, _ => platforms })
                                 .list.Add(new Agent { a = new Vector4(bl.pos.x, bl.pos.y, bl.yaw, bl.lengthM), b = new Vector4(mc.r, mc.g, mc.b, 0) });
                             if (bl.material != null)
                             {
@@ -255,20 +279,14 @@ namespace Terrarium
                         }
                     }
                     // walls a piece at a time, coloured by what they are made of; gates where paths leave
-                    foreach (var w in b.walls)
-                    {
-                        if (w.kind == WallKind.None) continue;
-                        var m = w.Mid; float yaw = w.Yaw;
-                        if (w.gate) { gates.list.Add(new Agent { a = new Vector4(m.x, m.y, yaw, 4.5f), b = new Vector4(.45f, .36f, .26f, 0) }); continue; }
-                        Color wc = w.kind == WallKind.Bank ? new Color(.42f, .36f, .26f) : w.kind == WallKind.Palisade ? new Color(.50f, .40f, .29f) : new Color(.62f, .60f, .56f);
-                        (w.kind == WallKind.Bank ? banks : w.kind == WallKind.Palisade ? palisades : stoneWalls).list.Add(new Agent { a = new Vector4(m.x, m.y, yaw, 4.1f), b = new Vector4(wc.r, wc.g, wc.b, 0) });
-                    }
+                    foreach (var w in b.walls) DrawWall(w, false);
+                    foreach (var w in b.oldWalls) DrawWall(w, false);
                     foreach (var tw in b.towers)
                     {
                         var tcol = tw.stone ? new Color(.63f, .61f, .57f) : new Color(.50f, .40f, .29f);
                         (tw.stone ? stoneTowers : watchtowers).list.Add(new Agent { a = new Vector4(tw.pos.x, tw.pos.y, 0, tw.stone ? 11 : 9), b = new Vector4(tcol.r, tcol.g, tcol.b, 0) });
                     }
-                    foreach (var p in b.People())
+                    if (!hideAgents) foreach (var p in b.People())
                     {
                         float size = p.age < 14 ? .75f + p.age * .065f : 1.7f + (p.female ? -.1f : 0);
                         var c = p.Elder ? Color.Lerp(tc, new Color(.6f, .58f, .55f), .4f) : tc;
@@ -300,7 +318,7 @@ namespace Terrarium
                     for (int k = 0; k < n; k++)
                         (br.stone ? stoneBridges : timberBridges).list.Add(new Agent { a = new Vector4(br.a.x, br.a.y, br.b.x, br.b.y), b = new Vector4((k + .5f) / n, lenM / n + .08f, br.stone ? 1 : 0, 0) });
                 }
-            if (wildlife)
+            if (wildlife && !hideAgents)
                 foreach (var h in Wild.herds)
                 {
                     Color c = h.species == Species.Deer ? new Color(.47f, .31f, .19f) : h.species == Species.Ibex ? new Color(.58f, .53f, .45f) : new Color(.44f, .43f, .42f);
@@ -444,6 +462,7 @@ namespace Terrarium
             if (t.T(Trait.Curiosity) > .65f) words.Add("restless explorers");
             if (t.T(Trait.Tradition) > .65f) words.Add("bound to old ways");
             if (t.T(Trait.Seafaring) > .65f) words.Add("people of the water");
+            if (t.T(Trait.Cohesion) > .65f) words.Add("gathered in one great town"); else if (t.T(Trait.Cohesion) < .3f) words.Add("scattered in small villages");
             return words.Count > 0 ? "Known as " + string.Join(", ", words) : "An even-tempered people";
         }
     }

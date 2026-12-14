@@ -65,7 +65,8 @@ Shader "Terrarium/Agent"
                 float gm = dd.x;
                 if (flag > 1.5 && flag < 2.5) gm = max(dd.x, dd.y - 0.05);
                 else if (flag > 9.5) { float4 e = _TBridgeEnds[(int)(flag - 10 + 0.5)]; gm = deckAt(e.xy, e.zw, at) + 0.05; }   // crossing a bridge
-                else if (flag > 2.5) gm = max(dd.x, dd.y - 1.0);
+                else if (flag > 2.5 && flag < 3.5) gm = max(dd.x, dd.y - 1.0);
+                if (flag > 3.5 && flag < 5.5) lp.y *= saturate(flag - 4.0);   // a wall in disrepair: lower as it falls
                 float3 base = float3(at.x - _TN * 0.5, gm * _TVEX, at.y - _TN * 0.5);
                 float3 wp = base + lp * s;
                 if (bridge)

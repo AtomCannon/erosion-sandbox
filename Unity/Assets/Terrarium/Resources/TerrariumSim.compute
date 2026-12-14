@@ -140,7 +140,9 @@ void Flux(uint3 id : SV_DispatchThreadID)
     // Rougher where plants stand in the flow or boulders line the bed.
     float vm = length(W[p].yz) * uCell;
     float n = 0.035 + 0.04 * L2[p].y + 0.045 * saturate(C[p].z);
-    float man = 9.81 * n * n * vm / pow(max(d, 0.02), 1.333);
+    // thin sheets feel the bed strongly; letting them race (as a 2 cm floor did) made water on steep
+    // ground surge down in pulses and blobs rather than run as a steady trickle
+    float man = 9.81 * n * n * vm / pow(max(d, 0.006), 1.333);
     f /= 1 + uDt * (0.02 + man + 1.2 * S[p].w);
     float4 nf = float4(fl(f.x, hc, tc, p + int2(-1, 0), uEdge.w, p), fl(f.y, hc, tc, p + int2(1, 0), uEdge.y, p),
                        fl(f.z, hc, tc, p + int2(0, -1), uEdge.x, p), fl(f.w, hc, tc, p + int2(0, 1), uEdge.z, p));
@@ -385,11 +387,15 @@ void Erode(uint3 id : SV_DispatchThreadID)
         {
             int c = CLS[ti];
             // roots and humus bind soil; boulders armour a bed against all but big floods
-            float vc = VC[ti] + (ti == 2 || ti == 3 ? 0.5 : 1.2) * veg + 0.5 * saturate(oo.x) + 1.4 * boul;
+            // trodden paths, house floors and yards are packed hard: they colour the ground but are not
+            // gullied out (a real footpath sinks a few inches over generations, not into a ravine)
+            float4 stE = St[p];
+            float made = max(saturate(stE.w * 1.5), (int)round(stE.x * 255) >= 4 ? 1.0 : 0.0);
+            float vc = VC[ti] + (ti == 2 || ti == 3 ? 0.5 : 1.2) * veg + 0.5 * saturate(oo.x) + 1.4 * boul + 1.6 * made;
             float def = cap(sp, vc, df, sl) - sc[c];
             if (def > 0)
             {
-                er = min(m[ti], def * min(1, KE[ti] * uEro * uDt * (1 - 0.85 * veg) * (1 - 0.9 * Sv.w) * (b.w > 0.01 ? 0.2 : 1) * (1 - 0.7 * boul)));
+                er = min(m[ti], def * min(1, KE[ti] * uEro * uDt * (1 - 0.85 * veg) * (1 - 0.9 * Sv.w) * (b.w > 0.01 ? 0.2 : 1) * (1 - 0.7 * boul) * (1 - 0.85 * made)));
                 er = min(er, (0.002 + 0.15 * max(0, h0 - hmin)) * min(1, uDt / 0.15));   // never dig a pit in one step
                 m[ti] -= er; sc[c] += er;
             }
@@ -812,7 +818,7 @@ void Life(uint3 id : SV_DispatchThreadID)
         if (kind == 1) { uint fid = (uint)round(st.y * 255) + 256 * (uint)round(st.z * 255); v = float4(Fields[fid].x, 0, 0, 0); o.w = 0; }
         else if (kind == 2) { v.yzw = 0; o.w = 0; }
         else if (kind >= 4) { v = 0; o.w = 0; }
-        if (st.w > 0.05) { v.x *= 1 - 0.85 * st.w; v.yzw *= 1 - saturate(st.w * 3); }
+        if (st.w > 0.05) { v.x *= 1 - 0.45 * st.w; v.yzw *= 1 - saturate(st.w * 3); }   // trampled grass, not bare earth
     }
     if (c.x > 0.5) v = 0;
     oL1[p] = float4(m[0], m[1], m[2], m[3]);

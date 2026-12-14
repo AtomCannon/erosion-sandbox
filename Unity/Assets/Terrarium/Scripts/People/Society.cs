@@ -7,7 +7,7 @@ namespace Terrarium
     public enum Work : byte { Camp, Gather, Hunt, Fish, Wood, Travel, Farm, Build, Prospect, Mine, Craft }
 
     /// <summary>Personality traits, 0..1. They tilt choices; they never override hunger.</summary>
-    public enum Trait { Aggression, Caution, Industry, Trade, Curiosity, Tradition, Seafaring }
+    public enum Trait { Aggression, Caution, Industry, Trade, Curiosity, Tradition, Seafaring, Cohesion }
 
     public sealed class Person
     {
@@ -58,6 +58,7 @@ namespace Terrarium
         public int clayCheck; public bool clayNear;
         // defences
         public readonly List<WallPiece> walls = new List<WallPiece>();
+        public readonly List<WallPiece> oldWalls = new List<WallPiece>();   // an outgrown ring, being taken down
         public readonly List<Tower> towers = new List<Tower>();
         public float wallRadius; public int raidsSuffered, raidsLost, wetDays;
         public int founded;                // day the band or village began
@@ -79,13 +80,14 @@ namespace Terrarium
         public Tech techs;                 // what someone alive among them knows
         public int oreNews;                // ores whose first find has been told
         public readonly Dictionary<int, Find> finds = new Dictionary<int, Find>();   // what they have found, or looked for in vain, by land block
-        public readonly float[] traits = new float[7];
+        public readonly float[] traits = new float[8];
         public readonly Culture culture = new Culture();
         public readonly List<int> popHist = new List<int>();   // people, month by month
         public readonly List<Band> bands = new List<Band>();
+        public Band capital;               // the seat of the leader and the council, once there are villages
         public bool[] known;               // blocks someone has seen
         public float[] floods;             // blocks where floods drove the tribe out
-        public float T(Trait t) => traits[(int)t];
+        public float T(Trait t) => (int)t < traits.Length ? traits[(int)t] : .5f;
         public void T_Add(Trait t, float d) => traits[(int)t] = Mathf.Clamp01(traits[(int)t] + d);   // temperament drifts with what happens to a people
         public int Count { get { int c = 0; foreach (var b in bands) c += b.Count; return c; } }
     }
@@ -102,7 +104,7 @@ namespace Terrarium
         readonly Land land; readonly Wildlife wild; readonly TerrariumSim sim; readonly Rng rng;
         int nextId;
         public int births, deaths, starved;
-        public Action<string> chronicle;
+        [NonSerialized] public Action<string> chronicle;
 
         public Society(TerrariumSim sim, Land land, Wildlife wild, int seed) { this.sim = sim; this.land = land; this.wild = wild; rng = new Rng(seed * 13 + 5); }
 
@@ -130,7 +132,7 @@ namespace Terrarium
                 var tr = new Tribe { id = t, name = Names.Tribe(rng), color = Palette[t % Palette.Length] };
                 // farming peoples alternate with foragers, so the two meet
                 if (farmingTribes > 0 && st != null && (t % 2 == 1 ? t / 2 < farmingTribes : (t / 2) + tribeCount / 2 < farmingTribes)) { tr.farming = true; tr.era = "Early farmers"; }
-                for (int k = 0; k < 7; k++) tr.traits[k] = Mathf.Clamp01(.5f + (R() - .5f) * .8f);
+                for (int k = 0; k < tr.traits.Length; k++) tr.traits[k] = Mathf.Clamp01(.5f + (R() - .5f) * .8f);
                 tr.known = new bool[G * G]; tr.floods = new float[G * G];
                 // a homeland well away from the other tribes
                 Vector2 home = Vector2.zero; float bestS = -1e9f;
@@ -278,6 +280,8 @@ namespace Terrarium
             UpdateKnowledge();
             if (day % 365 == 200) foreach (var t in tribes) Discover(t);
             if (day % 30 == 17) foreach (var t in tribes) CultureMonth(t, day);
+            if (day % 30 == 23) foreach (var t in tribes.ToArray()) PolityMonth(t, day);
+            if (day % 30 == 11) Weather(day);
         }
 
         /// <summary>Kin look after kin: a band with food to spare carries some to a band of the same people that is going hungry.</summary>
@@ -476,10 +480,9 @@ namespace Terrarium
             b.food += brought;
             // the hearth, and the chance it gets away in a dry summer
             b.wood = Mathf.Max(0, b.wood - woodNeed);
-            if (phase > .3f && phase < .65f && sim.Climate.precip < .1f && R() < .0006f * (1 + 3 * sim.Climate.dryYear))
+            if (phase > .3f && phase < .65f && sim.Climate.precip < .1f && R() < .00015f * (1 + 3 * sim.Climate.dryYear))
             {
-                sim.Ignite(b.camp.x + (R() - .5f) * 30, b.camp.y + (R() - .5f) * 30, 2);
-                chronicle?.Invoke($"A campfire of the {b.name} got away in the dry grass");
+                sim.Spark(b.camp.x + (R() - .5f) * 30, b.camp.y + (R() - .5f) * 30, 2);   // catches only if the grass is tinder-dry
             }
             Eat(b, winter);
             Life(t, b, yrs, phase);
@@ -605,7 +608,7 @@ namespace Terrarium
                     if (other != null) { foreach (var m in h.members) { m.home = other; other.members.Add(m); } h.members.Clear(); b.households.Remove(h); }
                 }
             }
-            if (b.households.Count == 0) t.bands.Remove(b);
+            if (b.households.Count == 0) Retire(t, b);
         }
 
         void Die(Person p, Household h, bool hunger)
@@ -647,7 +650,7 @@ namespace Terrarium
                     w.lastBirth = Years - 1.2f;
                 }
             }
-            foreach (var t in tribes) t.bands.RemoveAll(b => b.households.Count == 0);
+            foreach (var t in tribes) foreach (var b in t.bands.ToArray()) if (b.households.Count == 0) Retire(t, b);
         }
 
         Band BandOf(Person p) { foreach (var b in AllBands) if (b.households.Contains(p.home)) return b; return null; }

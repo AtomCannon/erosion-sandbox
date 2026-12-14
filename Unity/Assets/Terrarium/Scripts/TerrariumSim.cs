@@ -17,7 +17,7 @@ namespace Terrarium
     /// soil, forests, glaciers) evolves <see cref="landscapeTime"/> times faster than the seasons.
     /// </summary>
     [DefaultExecutionOrder(-100)]
-    public sealed class TerrariumSim : MonoBehaviour
+    public sealed partial class TerrariumSim : MonoBehaviour
     {
         public const float CellSize = WorldGen.CellSize;   // metres per grid cell
         public const float Exaggeration = 1.15f;            // heights drawn a little taller than true
@@ -171,19 +171,9 @@ namespace Terrarium
 
         PingPong MakePP(int n) => new PingPong { a = MakeRT(n, GraphicsFormat.R32G32B32A32_SFloat), b = MakeRT(n, GraphicsFormat.R32G32B32A32_SFloat) };
 
-        /// <summary>Build a fresh world with the current size, scenario and seed.</summary>
-        public void Generate()
+        /// <summary>Every texture and buffer the engine runs on, sized for the current world.</summary>
+        void Allocate()
         {
-            size = Mathf.Clamp(Mathf.ClosestPowerOfTwo(size), 256, 4096);
-            var t0 = Time.realtimeSinceStartup;
-            World = WorldGen.Generate(scenario, size, seed);
-            float hmax = 0;
-            for (int c = 0; c < size * size; c++)
-            {
-                int k = c * 4;
-                hmax = Mathf.Max(hmax, World.L1[k] + World.L1[k + 1] + World.L1[k + 2] + World.L1[k + 3] + World.L2[k]);
-            }
-            relief = Mathf.Max(60f, hmax - seaLevel);
             ReleaseAll();
             N = size;
             L1 = MakePP(N); L2 = MakePP(N); W = MakePP(N); S = MakePP(N); P = MakePP(N); V = MakePP(N); Q = MakePP(N);
@@ -201,9 +191,25 @@ namespace Terrarium
             E4 = MakeRT(EcoSize, GraphicsFormat.R32G32B32A32_SFloat);
             E5 = MakeRT(EcoSize, GraphicsFormat.R32G32B32A32_SFloat);
             G1 = StaticTex(World.G1); G2 = StaticTex(World.G2); G3 = StaticTex(World.G3);
+            cs.SetInt("uEcoStep", ecoStep);
+        }
+
+        /// <summary>Build a fresh world with the current size, scenario and seed.</summary>
+        public void Generate()
+        {
+            size = Mathf.Clamp(Mathf.ClosestPowerOfTwo(size), 256, 4096);
+            var t0 = Time.realtimeSinceStartup;
+            World = WorldGen.Generate(scenario, size, seed);
+            float hmax = 0;
+            for (int c = 0; c < size * size; c++)
+            {
+                int k = c * 4;
+                hmax = Mathf.Max(hmax, World.L1[k] + World.L1[k + 1] + World.L1[k + 2] + World.L1[k + 3] + World.L2[k]);
+            }
+            relief = Mathf.Max(60f, hmax - seaLevel);
+            Allocate();
             Upload(L1.Cur, World.L1); Upload(L2.Cur, World.L2); Upload(W.Cur, World.W); Upload(Q.Cur, World.Q);
             Clear(S.Cur); Clear(St); Clear(F); Clear(P.Cur); Clear(O.Cur); Clear(X.Cur); Clear(C.Cur); Clear(Tm);
-            cs.SetInt("uEcoStep", ecoStep);
             tide = World.tide; wave = World.wave;
             SimTime = 0; Eco = null; Eco2 = null; Eco3 = null; Eco4 = null; Eco5 = null; EcoVersion = 0; ecoPending = false; ecoTimer = 0;
             slowAcc = 0; upTot = 0; microTimer = 0; ignite = Vector4.zero;
@@ -279,7 +285,9 @@ namespace Terrarium
         {
             strikeTimer -= dts * Climate.conv;
             if (strikeTimer > 0) return;
-            strikeTimer = 20 + UnityEngine.Random.value * 40;
+            // strikes that can start a fire are rare: about one storm in this many seconds over a 12 km valley,
+            // fewer over a smaller map (a 3 km map gets a sixteenth as many)
+            strikeTimer = (40 + UnityEngine.Random.value * 80) * Mathf.Pow(2048f / Mathf.Max(256, N), 2);
             if (Air.StormCell(N, out var cell))
                 ignite = new Vector4(cell.x + UnityEngine.Random.Range(-20f, 20f), cell.y + UnityEngine.Random.Range(-20f, 20f), 2.5f, 1);
         }
@@ -473,6 +481,8 @@ namespace Terrarium
 
         /// <summary>Light a fire here (it only takes hold where there is fuel; damp ground puts it out).</summary>
         public void Ignite(float cellX, float cellZ, float radius) => ignite = new Vector4(cellX, cellZ, radius, 2);
+        /// <summary>A spark that only catches where the fuel is dry enough to burn (a campfire, not the player's torch).</summary>
+        public void Spark(float cellX, float cellZ, float radius) => ignite = new Vector4(cellX, cellZ, radius, 1);
 
         /// <summary>Set off an earthquake now.</summary>
         public void Earthquake(float magnitude) => Climate.Quake(magnitude, SimTime);

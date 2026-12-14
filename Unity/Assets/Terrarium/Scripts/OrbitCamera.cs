@@ -15,6 +15,8 @@ namespace Terrarium
         public float yaw = 35f, pitch = 34f, zoom = 300f;
         public bool orthographic = true;
         [HideInInspector] public bool blockMouse;   // set by the UI while the pointer is over a panel
+        [HideInInspector] public bool topDown;      // the strategic map: straight down, flat, like a chart on a table
+        bool wasTopDown; float pitchBefore, pitchGoal = -1; bool orthoBefore;
 
         Camera cam;
         Vector2 lastMouse;
@@ -57,13 +59,24 @@ namespace Terrarium
                 zoom = Mathf.Lerp(flyZoomFrom, flyZoomTo, e) * (1 + .6f * Mathf.Sin(e * Mathf.PI) * Mathf.Clamp01(Vector3.Distance(flyFrom, flyTo) / Mathf.Max(1, zoom * 2)));
                 if (flyT >= 1) flyT = -1;
             }
+            if (topDown != wasTopDown)
+            {
+                if (topDown) { pitchBefore = pitch; orthoBefore = orthographic; orthographic = true; pitchGoal = 90f; }
+                else { orthographic = orthoBefore; pitchGoal = pitchBefore; }
+                wasTopDown = topDown;
+            }
+            if (pitchGoal >= 0)
+            {
+                pitch = Mathf.MoveTowards(pitch, pitchGoal, dt * 120f);
+                if (Mathf.Abs(pitch - pitchGoal) < .01f) pitchGoal = -1;
+            }
             float N = sim ? sim.N : 512;
             if (m != null)
             {
                 Vector2 pos = m.position.ReadValue(), d = pos - lastMouse; lastMouse = pos;
                 if (!blockMouse)
                 {
-                    if (m.rightButton.isPressed) { yaw += d.x * .25f; pitch = Mathf.Clamp(pitch - d.y * .2f, 12f, 88f); }
+                    if (m.rightButton.isPressed) { yaw += d.x * .25f; if (!topDown && pitchGoal < 0) pitch = Mathf.Clamp(pitch - d.y * .2f, 12f, 88f); }
                     if (m.middleButton.isPressed) Pan(-d.x * zoom * 2 / Screen.height, -d.y * zoom * 2 / Screen.height);
                     float wheel = m.scroll.ReadValue().y;
                     if (Mathf.Abs(wheel) > .01f) zoom = Mathf.Clamp(zoom * Mathf.Pow(.9f, Mathf.Sign(wheel)), 12f, N * 1.2f);
@@ -78,7 +91,7 @@ namespace Terrarium
                 if (k.dKey.isPressed) Pan(sp, 0);
                 if (k.qKey.isPressed) yaw -= 60 * dt;
                 if (k.eKey.isPressed) yaw += 60 * dt;
-                if (k.pKey.wasPressedThisFrame) orthographic = !orthographic;
+                if (k.pKey.wasPressedThisFrame && !topDown) orthographic = !orthographic;
             }
             float lim = N * .55f;
             target.x = Mathf.Clamp(target.x, -lim, lim); target.z = Mathf.Clamp(target.z, -lim, lim);
