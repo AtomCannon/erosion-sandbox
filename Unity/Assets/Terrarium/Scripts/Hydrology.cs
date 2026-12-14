@@ -24,7 +24,7 @@ namespace Terrarium
         /// Fills every closed basin to its spill height, and gives each cell the neighbour its
         /// water drains to (recv, -1 at outlets) and an order in which receivers come before donors.
         /// </summary>
-        public static void Flood(float[] h, int n, Func<int, bool> outlet, float[] filled, int[] recv, int[] order)
+        public static void Flood(float[] h, int n, Func<int, bool> outlet, float[] filled, int[] recv, int[] order, int salt = -1)
         {
             int count = n * n;
             var closed = new bool[count];
@@ -51,6 +51,31 @@ namespace Terrarium
                     heap.Push(q, filled[q]);
                 }
             }
+            if (salt < 0) return;
+            // Water does not follow the flood front: on slopes each cell drains to a lower neighbour,
+            // picked at random with odds that grow steeply with the drop. Pure steepest descent (D8)
+            // carves ruler-straight channels along the grid on smooth slopes; this lets channels wander
+            // and branch like real ones. Any lower neighbour was settled earlier, so the order holds.
+            Parallel.For(0, n, cj =>
+            {
+                Span<float> w = stackalloc float[8];
+                for (int ci = 0; ci < n; ci++)
+                {
+                    int c = cj * n + ci; if (recv[c] < 0) continue;
+                    float fc = filled[c], tot = 0;
+                    for (int d = 0; d < 8; d++)
+                    {
+                        int i = ci + DX[d], j = cj + DY[d]; w[d] = 0;
+                        if (i < 0 || j < 0 || i >= n || j >= n) continue;
+                        float drop = (fc - filled[j * n + i]) / DL[d];
+                        if (drop > 1e-5f) { w[d] = drop * drop; tot += w[d]; }
+                    }
+                    if (tot <= 0) continue;   // flats and lakes keep the flood's route
+                    uint hsh = (uint)c * 747796405u + (uint)salt * 2891336453u; hsh ^= hsh >> 16; hsh *= 2246822519u; hsh ^= hsh >> 13;
+                    float pick = (hsh & 0xffffff) / 16777216f * tot;
+                    for (int d = 0; d < 8; d++) { pick -= w[d]; if (w[d] > 0 && pick <= 0) { recv[c] = (cj + DY[d]) * n + ci + DX[d]; break; } }
+                }
+            });
         }
 
         /// <summary>Cells draining through each cell (itself included).</summary>
@@ -85,7 +110,7 @@ namespace Terrarium
             bool Outlet(int c) { int i = c % M, j = c / M; return h[c] <= sea || openEdge(i * f, j * f); }
             for (int it = 0; it < iterations; it++)
             {
-                Flood(h, M, Outlet, filled, recv, order);
+                Flood(h, M, Outlet, filled, recv, order, it + 1);
                 Accumulate(M, recv, order, area);
                 // implicit stream-power step, receivers first: h = (h + F h_r) / (1 + F)
                 for (int k = 0; k < M * M; k++)

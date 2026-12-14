@@ -305,7 +305,25 @@ void EcoInit(uint3 id : SV_DispatchThreadID)
     oL2[p] = float4(b.x, coverOf(v), b.z, b.w);
     oO[p] = o;
     oX[p] = float4(0, 0, 0, 0.3);
-    oC[p] = float4(ice, 0, ti == 2 && sl > 0.6 ? 0.4 : 0, perm);
+    // boulders from the long history before the run: talus under cliffs (more where the rock is
+    // fractured), blocky stream beds in steep channels, and gravel slopes strewn with stones
+    float hc = Hs[p].x, talus = 0;
+    [unroll] for (int dj = -1; dj <= 1; dj++)
+        [unroll] for (int di = -1; di <= 1; di++)
+        {
+            if (di == 0 && dj == 0) continue;
+            [unroll] for (int r = 2; r <= 6; r += 2)
+            {
+                int2 pq = cl(p + int2(di, dj) * r);
+                float rise = Hs[pq].x - hc;
+                if (rise > r * uCell * 0.9) talus = max(talus, saturate((slopeAt(pq) - 1.0) * 1.5) * smoothstep(0, 4, r * uCell * 1.4 - rise + 6));
+            }
+        }
+    float boul = talus * (0.5 + 0.8 * g3.z) * (1 - smoothstep(1.2, 1.6, sl));
+    boul = max(boul, (ti == 2 && sl > 0.5) ? 0.35 + 0.3 * g3.z : 0);
+    boul = max(boul, (d > 0.05 && sl > 0.2) ? 0.45 * smoothstep(0.2, 0.5, sl) : 0);
+    boul *= 0.6 + 0.8 * vfbm(q * 0.08 + 41.3);
+    oC[p] = float4(ice, 0, saturate(boul), perm);
 }
 
 // ---------------------------------------------------------------- erosion and deposition (water clock)
@@ -672,8 +690,8 @@ void Life(uint3 id : SV_DispatchThreadID)
 
     // ---- permafrost follows the long-term ground temperature; boulders slowly weather and get buried
     c.w += (smoothstep(-1, -5, tm) - c.w) * min(1, 0.2 * lyrs);
-    c.z = max(0, c.z - 0.01 * lyrs);
-    if (ti >= 3 && m[ti] > 0.3) c.z *= 1 - min(1, 4 * uDt);
+    c.z = max(0, c.z - 0.0005 * lyrs);                             // blocks last thousands of years
+    if (ti >= 3 && m[ti] > 1.2) c.z *= 1 - min(1, 0.5 * lyrs);      // buried by more than a metre of sand or silt
     c.z = saturate(c.z);
 
     // ---- fire
@@ -957,7 +975,20 @@ void Derive(uint3 id : SV_DispatchThreadID)
 {
     int2 p = int2(id.xy);
     if (!inside(p)) return;
-    float h = terr(p); float4 w = W[p]; float4 s = S[p];
+    float4 w = W[p]; float4 s = S[p];
+    // glacier margins are drawn tapering to the ground (a real snout slopes at about 20-25 degrees)
+    // rather than as a cliff of the full ice thickness; the flow model itself is unchanged
+    float ice = C[p].x, shown = ice;
+    if (ice > 1)
+    {
+        [unroll] for (int k = 0; k < 8; k++)
+        {
+            int2 dir = int2(k < 3 ? -1 : k < 5 ? 0 : 1, (k == 0 || k == 3 || k == 5) ? -1 : (k == 1 || k == 6) ? 0 : 1);
+            [unroll] for (int r = 1; r <= 32; r *= 2)
+                if (C[cl(p + dir * r)].x < 0.5) { shown = min(shown, (r - 0.5) * uCell * 0.42 * length(float2(dir))); break; }
+        }
+    }
+    float h = ground(p) + shown;
     oD[p] = float4(h + L2[p].w * SnowDepth, h + w.x, (s.x + s.y * 0.45 + s.z * 0.15) / max(w.x, 0.08), w.w);
 }
 

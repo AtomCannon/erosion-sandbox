@@ -18,7 +18,8 @@ namespace Terrarium
         [Range(1000, 30000)] public int rainStreaks = 14000;
         public bool drawTrees = true;
         public bool drawClouds = true;
-        [Range(16, 96)] public int cloudSteps = 40;
+        [Range(16, 96)] public int cloudSteps = 56;
+        [Range(0.005f, 0.2f)] public float cloudExtinction = 0.05f;   // lower = clouds more see-through
         public Camera viewCamera;
 
         TerrariumSim sim;
@@ -39,6 +40,9 @@ namespace Terrarium
         void OnEnable()
         {
             sim = GetComponent<TerrariumSim>();
+            // a quiet slate backdrop rather than the old brown
+            var bgCam = viewCamera ? viewCamera : Camera.main;
+            if (bgCam) { bgCam.clearFlags = CameraClearFlags.SolidColor; bgCam.backgroundColor = new Color(.066f, .078f, .094f); }
             terrainMat = new Material(Resources.Load<Shader>("TerrariumTerrain"));
             waterMat = new Material(Resources.Load<Shader>("TerrariumWater"));
             skirtEarth = new Material(Resources.Load<Shader>("TerrariumSkirt"));
@@ -257,7 +261,7 @@ namespace Terrarium
             float y0 = (sim.seaLevel + 250) * VEX, y1 = (sim.seaLevel + Mathf.Max(4200, sim.Relief + 3000)) * VEX;
             var min = new Vector3(-N * .5f, y0, -N * .5f); var max = new Vector3(N * .5f, y1, N * .5f);
             cloudMat.SetVector("_BoxMin", min); cloudMat.SetVector("_BoxMax", max);
-            cloudMat.SetFloat("_Steps", cloudSteps);
+            cloudMat.SetFloat("_Steps", cloudSteps); cloudMat.SetFloat("_Extinct", cloudExtinction);
             var mtx = Matrix4x4.TRS((min + max) * .5f, Quaternion.identity, max - min);
             Graphics.RenderMesh(new RenderParams(cloudMat) { worldBounds = new Bounds((min + max) * .5f, max - min), shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, cubeMesh, 0, mtx);
         }

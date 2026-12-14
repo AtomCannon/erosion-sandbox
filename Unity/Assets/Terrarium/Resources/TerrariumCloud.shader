@@ -23,6 +23,7 @@ Shader "Terrarium/Clouds"
             SamplerState sampler_linear_repeat;
             float4 _BoxMin, _BoxMax;   // world-space box the clouds live in
             float _Steps;
+            float _Extinct;   // extinction per world unit at full density (lower = more see-through)
 
             struct appdata { float3 pos : POSITION; };
             struct v2f { float4 pos : SV_POSITION; float3 wpos : TEXCOORD0; };
@@ -67,8 +68,15 @@ Shader "Terrarium/Clouds"
                 if (hf > 1) return 0;
                 // columns narrow with height (rounded domes and cauliflower towers rather than straight walls)
                 float shape = n * 0.72 + n2 * 0.28 - (1 - cov) * 0.85 - hf * (0.3 + 0.25 * tower) - hf * hf * 0.3;
+                // fine wisps eat the edges, so a cloud thins out gradually instead of ending in a wall
+                float n3 = _CloudNoise.SampleLevel(sampler_linear_repeat, q / 23.0 + 0.71, 0);
+                shape -= (1 - n3) * 0.12 * saturate(1 - shape * 4);
                 dark = saturate(cloud * 0.3 - 0.15) + 0.25 * tower;
-                return saturate(shape * 3.5) * smoothstep(0, 0.06, hf) * smoothstep(1, 0.8, hf);
+                float d = saturate(shape * 1.8);
+                d = d * d * (3 - 2 * d);                          // soft shoulder at the edges
+                // thin, low-coverage cloud stays gauzy; only big wet cores get dense
+                d *= 0.3 + 0.7 * saturate(cov * 1.4 + tower * 0.5);
+                return d * smoothstep(0, 0.12, hf) * smoothstep(1, 0.7, hf);
             }
 
             float4 frag(v2f i) : SV_Target
@@ -102,11 +110,11 @@ Shader "Terrarium/Clouds"
                         float gy2, dk2;
                         od += density(P + _TSun * (k * k * 6.0), gy2, dk2);
                     }
-                    float lightT = exp(-od * 1.1) * (1 - exp(-d * 4)) * 1.4 + exp(-od * 0.25) * 0.15;   // with a little powder brightening
+                    float lightT = exp(-od * 0.7) * (1 - exp(-d * 4)) * 1.4 + exp(-od * 0.25) * 0.15;   // with a little powder brightening
                     float hfrac = saturate((P.y - _BoxMin.y) / (_BoxMax.y - _BoxMin.y));
                     float3 c = sunC * lightT + skyC * (0.45 + 0.35 * hfrac);
                     c *= 1 - 0.55 * dark;
-                    float sig = d * 0.11 * dt;
+                    float sig = d * _Extinct * dt;
                     float a = 1 - exp(-sig);
                     col += T * a * c;
                     T *= 1 - a;

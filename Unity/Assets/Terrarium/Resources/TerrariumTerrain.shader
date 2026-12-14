@@ -31,7 +31,7 @@ Shader "Terrarium/Terrain"
                 int2 p = int2(cell);
                 float4 a = tload(_TL1, p), b = tload(_TL2, p);
                 float d = tload(_TW, p).x;
-                float h = a.x + a.y + a.z + a.w + b.x + b.w * 4.0 + tload(_TC, p).x;   // snowpack drawn with thickness, glacier ice
+                float h = tload(_TD, p).x;   // ground + snowpack drawn with thickness + glacier ice (tapered at the margins)
                 int s = (int)stp;
                 o.nor = normalize(float3((H(p - int2(s, 0)) - H(p + int2(s, 0))) * _TVEX / stp, 2,
                                          (H(p - int2(0, s)) - H(p + int2(0, s))) * _TVEX / stp));
@@ -95,7 +95,9 @@ Shader "Terrarium/Terrain"
                 }
                 // burn scars: blackened ground and ash, greening over as grass returns
                 float4 xx = _TX.SampleLevel(sampler_linear_clamp, guv, 0);
-                col = lerp(col, float3(0.14, 0.13, 0.12) * (0.75 + 0.5 * n2), smoothstep(0.1, 0.7, xx.y) * 0.85 * (1 - smoothstep(0.3, 0.8, pv.x)));
+                float3 charC = lerp(float3(0.045, 0.04, 0.037), float3(0.45, 0.44, 0.42), smoothstep(0.62, 0.8, n2) * 0.8);   // charcoal with drifts of grey ash
+                charC = lerp(charC, float3(0.20, 0.16, 0.12), smoothstep(0.8, 0.3, xx.y) * 0.6);   // older scars weather to brown
+                col = lerp(col, charC * (0.85 + 0.3 * nz), smoothstep(0.05, 0.45, xx.y) * 0.95 * (1 - smoothstep(0.3, 0.8, pv.x)));
                 // mires: flat ground that never drains, sedge and peat
                 float4 gq = _TQ.SampleLevel(sampler_linear_clamp, guv, 0);
                 float bog = smoothstep(0.92, 1.0, gq.x / max(gq.y, 0.05)) * smoothstep(0.9, 0.98, n.y) * smoothstep(0.05, 0.4, pv.x) * smoothstep(0.5, 0.05, i.info.z);

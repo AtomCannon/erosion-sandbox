@@ -59,7 +59,7 @@ void Place(uint3 id : SV_DispatchThreadID)
         float4 bd = D.SampleLevel(sampler_linear_clamp, buv, 0);
         if (bd.y - bd.x > 1.5) continue;
         Tree b;
-        float size = 0.5 + 1.1 * hash(key * 3.1 + k) * (0.5 + bc);
+        float size = 0.6 + 1.8 * hash(key * 3.1 + k) * (0.5 + bc);   // blocks of about 1 to 3 m
         float3 bp = float3(bcell.x - N * 0.5, bd.x * VEX - 0.15 * size * VEX, bcell.y - N * 0.5);
         b.pos = float4(bp, size);
         b.info = float4(hb * 6.2831853 * 7, shade(bp + float3(0, 2 * VEX, 0)), snow, hc);

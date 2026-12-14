@@ -80,7 +80,7 @@ namespace Terrarium
             Hydrology.Carve(H, N, CellSize, Sea, OpenEdge, 6, .008f);
             // Final drainage at full resolution: where rivers run, which basins hold lakes.
             var filled = new float[N * N]; var recv = new int[N * N]; var order = new int[N * N]; var area = new float[N * N];
-            Hydrology.Flood(H, N, c => H[c] <= Sea || OpenEdge(c % N, c / N), filled, recv, order);
+            Hydrology.Flood(H, N, c => H[c] <= Sea || OpenEdge(c % N, c / N), filled, recv, order, 7);
             Hydrology.Accumulate(N, recv, order, area);
 
             Parallel.For(0, N, j =>

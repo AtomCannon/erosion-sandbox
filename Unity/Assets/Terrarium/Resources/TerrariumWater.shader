@@ -102,12 +102,18 @@ Shader "Terrarium/Water"
                 al = max(al, fm * 0.95);
                 al *= smoothstep(0.0015, 0.03, vD);
                 al = saturate(max(al, spc));
-                float ic = smoothstep(0.15, 0.6, i.wv.w);
+                // lake and river ice: starts as ragged skins and pans along the shore, dark and glassy
+                // where it is young and clear, white only where snow has settled on it
+                float inz = tnoise(xz * 0.09 + 3.1) * 0.6 + tnoise(xz * 0.31 + 8.7) * 0.4;
+                float ic = smoothstep(0.1, 0.35, i.wv.w + (inz - 0.5) * 0.45 * (1 - smoothstep(0.75, 1, i.wv.w)));
                 if (ic > 0)
                 {
                     float cr = smoothstep(0.04, 0, abs(tnoise(xz * 0.5) - 0.5)) * 0.25 + smoothstep(0.03, 0, abs(tnoise(xz * 1.3 + 5) - 0.5)) * 0.15;
-                    float3 icol = float3(0.86, 0.93, 0.97) * (0.75 + 0.25 * sh) * (1 - cr) + float3(0.9, 0.95, 1) * spc * 0.3;
-                    col = lerp(col, icol, ic); al = lerp(al, 0.94, ic);
+                    float3 clear = float3(0.36, 0.48, 0.55) * (0.7 + 0.3 * sh);
+                    float3 white = float3(0.86, 0.92, 0.96) * (0.75 + 0.25 * sh);
+                    float snowOn = smoothstep(0.55, 0.9, i.wv.w) * smoothstep(0.35, 0.7, inz + 0.15);
+                    float3 icol = lerp(clear, white, max(snowOn, 0.25)) * (1 - cr * 0.6) + float3(0.9, 0.95, 1) * spc * 0.5;
+                    col = lerp(col, icol, ic * 0.9); al = lerp(al, 0.9, ic);
                 }
                 col *= 0.82 + 0.18 * _TLight;
                 col += _TFlash * 0.6;

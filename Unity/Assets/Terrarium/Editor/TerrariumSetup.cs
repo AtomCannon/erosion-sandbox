@@ -20,7 +20,7 @@ namespace Terrarium.EditorTools
             camGo.tag = "MainCamera";
             var cam = camGo.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(.094f, .075f, .059f);
+            cam.backgroundColor = new Color(.066f, .078f, .094f);
             cam.orthographic = true;
             cam.allowMSAA = true;
 
