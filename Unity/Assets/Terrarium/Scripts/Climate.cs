@@ -52,8 +52,16 @@ namespace Terrarium
             windDir = new Vector2(Mathf.Cos(prevailing), Mathf.Sin(prevailing));
         }
 
-        public float Phase => Mathf.Repeat(simTime / yearLength + .1f, 1f);
-        public int Year => Mathf.FloorToInt(simTime / yearLength + .1f) + 1;
+        // Use the timestamp of the event, even if a later frame is processing it.
+        public float PhaseAt(double seconds)
+        {
+            double years = seconds / yearLength + .1;
+            return System.Math.Min(.99999994f, (float)(years - System.Math.Floor(years)));
+        }
+
+        public int YearAt(double seconds) => (int)System.Math.Floor(seconds / yearLength + .1) + 1;
+        public float Phase => PhaseAt(simTime);
+        public int Year => YearAt(simTime);
         public int SeasonIndex => Mathf.FloorToInt(Phase * 4) % 4;
         public string SeasonName
         {
@@ -80,10 +88,11 @@ namespace Terrarium
         public readonly List<Notice> notices = new List<Notice>();
         public int DayOfYear => Mathf.FloorToInt(Phase * 365f) + 1;
 
-        public void Event(string what, float now, Vector2? at = null)
+        public void Event(string what, double now, Vector2? at = null)
         {
-            lastEvent = what; lastEventTime = now;
-            notices.Add(new Notice { text = what, simTime = now, realTime = Time.unscaledTime, year = Year, day = DayOfYear, hasPlace = at.HasValue, cell = at ?? default });
+            lastEvent = what; lastEventTime = (float)now;
+            notices.Add(new Notice { text = what, simTime = (float)now, realTime = Time.unscaledTime,
+                year = YearAt(now), day = Mathf.FloorToInt(PhaseAt(now) * 365f) + 1, hasPlace = at.HasValue, cell = at ?? default });
             if (notices.Count > 400) notices.RemoveAt(0);
         }
 

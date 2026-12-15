@@ -167,8 +167,7 @@ namespace Terrarium
                     using var gz = new GZipStream(fs, System.IO.Compression.CompressionLevel.Fastest, true);
                     gz.Write(body, 0, body.Length);
                 }
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(tmp, path);
+                CommitSave(tmp, path);
             });
             while (!task.IsCompleted) yield return null;
             if (task.IsFaulted) Say("Save failed: " + task.Exception?.GetBaseException().Message);
@@ -179,6 +178,14 @@ namespace Terrarium
             }
             Busy = false;
             Refresh();
+        }
+
+        /// <summary>Keep the previous world in place until its replacement is complete.
+        /// Both files live in the same directory. A failed replacement must never delete the original.</summary>
+        public static void CommitSave(string completedFile, string destination)
+        {
+            if (File.Exists(destination)) File.Replace(completedFile, destination, null);
+            else File.Move(completedFile, destination);
         }
 
         void PruneAutosaves()
@@ -214,6 +221,7 @@ namespace Terrarium
                 long gl = r.ReadInt64();
                 var graphBytes = r.ReadBytes((int)gl);
                 var root = (SaveRoot)GraphSerializer.Load(new MemoryStream(graphBytes), new object[] { sim }, out report);
+                SeasonDayClock.Restore(root); // reject invalid time before mutating the running world
                 CopyFields(root.climate, sim.Climate);
                 var (n, sc, sd) = TerrariumSim.PeekState(r);
                 sim.LoadState(r, n, sc, sd);

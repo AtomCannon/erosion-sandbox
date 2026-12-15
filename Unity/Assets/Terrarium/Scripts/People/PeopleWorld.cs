@@ -26,8 +26,9 @@ namespace Terrarium
         public Structures Structures { get; private set; }
         public bool Ready { get; private set; }
         public int CompletedDays => day;
-        public float PendingDaySeconds => dayAcc; // diagnostic: work still owed on the season clock
-        Rng rng; float lastT; float dayAcc; int day; bool waiting;
+        public float PendingDaySeconds => (float)clock.PendingSeconds;
+        public int DaysProcessedThisFrame => clock.ProcessedThisFrame;
+        Rng rng; float lastT; SeasonDayClock clock; int day; bool waiting;
 
         [StructLayout(LayoutKind.Sequential)] struct Agent { public Vector4 a, b; }
         sealed class Layer
@@ -95,7 +96,7 @@ namespace Terrarium
 
         void OnGenerated()
         {
-            Ready = false; waiting = true; day = 0; dayAcc = 0; Log.Clear(); Stats.Clear();
+            Ready = false; waiting = true; day = 0; clock = default; Log.Clear(); Stats.Clear();
             rng = new Rng(sim.seed * 31 + 7);
             Land = new Land(sim);
             Wild = new Wildlife(Land, sim.N, sim.seed);
@@ -110,10 +111,10 @@ namespace Terrarium
         public readonly List<string> Log = new List<string>();
         void Chronicle(string s)
         {
-            sim.Climate.Event(s, sim.SimTime, PlaceOf(s));
-            float ph = sim.Climate.Phase;
+            sim.Climate.Event(s, sim.LifeSeconds, PlaceOf(s));
+            float ph = sim.LifePhase;
             string season = ph < .25f ? "spring" : ph < .5f ? "summer" : ph < .75f ? "autumn" : "winter";
-            Log.Add($"Year {Mathf.FloorToInt(day / 365f) + 1}, {season}: {s}");
+            Log.Add($"Year {sim.Climate.YearAt(sim.LifeSeconds)}, {season}: {s}");
             if (Log.Count > 300) Log.RemoveAt(0);
         }
 
@@ -180,21 +181,28 @@ namespace Terrarium
             }
             Land.Refresh(false);
             float dts = Mathf.Max(0, sim.SimTime - lastT); lastT = sim.SimTime;
-            float dayLen = sim.Climate.yearLength / 365f;
-            dayAcc += dts;
-            int processed = 0;
-            while (processed < SeasonDayClock.MaxDaysPerFrame && SeasonDayClock.TryConsume(ref dayAcc, dayLen))
+            float year = sim.Climate.yearLength;
+            float dayLen = year / SeasonDayClock.DaysPerYear;
+            clock.BeginFrame(dts);
+            if (sim.paused || !(dayLen > 0) || float.IsInfinity(dayLen)) return;
+            try
             {
-                processed++; day++;
-                float phase = sim.Climate.Phase;
-                Land.Day(phase, rng);
-                if (wildlife) Wild.Day(phase, Society, Chronicle);
-                if (people) Society.Day(day, phase);
-                if (day % 15 == 0) Record(phase);
-                if (day % 365 == 240) Snapshot();   // late summer, so the land shows rather than snow
-                Structures.DecayWear(day);
-                if (day % 10 == 0) AskPlan();
+                while (clock.TryConsume(year))
+                {
+                    // The remaining debt includes the fraction after the last completed day.
+                    sim.ProcessingDaySeconds = sim.SimTime - clock.PendingSeconds;
+                    day++;
+                    float phase = sim.LifePhase;
+                    Land.Day(phase, rng);
+                    if (wildlife) Wild.Day(phase, Society, Chronicle);
+                    if (people) Society.Day(day, phase);
+                    if (day % 15 == 0) Record(phase);
+                    if (day % 365 == 240) Snapshot();   // late summer, so the land shows rather than snow
+                    Structures.DecayWear(day);
+                    if (day % 10 == 0) AskPlan();
+                }
             }
+            finally { sim.ProcessingDaySeconds = null; }
             Structures.Flush();
             // pits, shafts and spoil heaps are cut into the real ground, a few a frame
             for (int nd = 0; nd < 3 && Society.digs.Count > 0; nd++)
@@ -202,8 +210,7 @@ namespace Terrarium
                 var d = Society.digs[0]; Society.digs.RemoveAt(0);
                 sim.Brush(d.mode, d.metres, d.mat, d.cell.x, d.cell.y, d.radius);
             }
-            // Leave all outstanding days in dayAcc for subsequent frames and save/load.
-            float dayFrac = Mathf.Repeat(sim.SimTime / dayLen, 1f);
+            float dayFrac = Mathf.Clamp01((float)(clock.PendingSeconds / dayLen));
             if (wildlife) Wild.Move(dts, dayLen);
             if (people) Society.Animate(dayFrac, dts, dayLen);
         }

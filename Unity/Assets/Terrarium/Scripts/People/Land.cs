@@ -111,10 +111,9 @@ namespace Terrarium
         // ---------------------------------------------------------------- wild food
         // Plant food a forager can gather, in person-days per hectare at its peak in late summer:
         // berry and hazel thickets and oak mast are rich, grassland roots and seeds poor, dark conifer forest poorest.
-        float PlantCapacity(int i)
+        float PlantCapacity(int i, float season)
         {
             if (IsWater(i) || fire[i] > 1) return 0;
-            float season = SeasonFood(sim.Climate.Phase);
             float warm = Mathf.Clamp01((MeanTempAt(i) + 2) / 8f);
             return AreaHa * warm * season * (shrub[i] * 26f + broad[i] * 18f + grass[i] * 3f + conifer[i] * 1.5f) * (1 - .8f * snow[i]);
         }
@@ -137,10 +136,11 @@ namespace Terrarium
 
         void SeedFood()
         {
+            float season = SeasonFood(sim.LifePhase);
             int n = G * G;
             for (int i = 0; i < n; i++)
             {
-                plantFood[i] = PlantCapacity(i);
+                plantFood[i] = PlantCapacity(i, season);
                 forage[i] = ForageCapacity(i);
                 // fish: lakes and slow rivers with clear cold water carry most
                 fish[i] = IsShallowWater(i) ? FishCapacity(i) * .8f : 0;
@@ -160,10 +160,11 @@ namespace Terrarium
         /// <summary>One day of regrowth for plant food and grazing; fish breed and move with the season.</summary>
         public void Day(float phase, Rng rng)
         {
+            float season = SeasonFood(phase);
             int n = G * G;
             for (int i = 0; i < n; i++)
             {
-                float k = PlantCapacity(i);
+                float k = PlantCapacity(i, season);
                 plantFood[i] += (k - plantFood[i]) * (k > plantFood[i] ? .035f : .02f);
                 float f = ForageCapacity(i);
                 forage[i] += (f - forage[i]) * (f > forage[i] ? .05f : .2f);

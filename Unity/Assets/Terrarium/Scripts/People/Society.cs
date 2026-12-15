@@ -112,7 +112,7 @@ namespace Terrarium
         public int Population { get { int c = 0; foreach (var t in tribes) c += t.Count; return c; } }
         public int BandCount { get { int c = 0; foreach (var t in tribes) c += t.bands.Count; return c; } }
         float R() => rng.Next();
-        float Years => sim.SimTime / sim.Climate.yearLength;
+        float Years => (float)(sim.LifeSeconds / sim.Climate.yearLength);
         int BlocksFor(float metres) => Mathf.Max(2, Mathf.RoundToInt(metres / land.BlockM));
 
         // ---------------------------------------------------------------- founding
@@ -245,7 +245,7 @@ namespace Terrarium
         int BestCamp(Tribe t, Band self, int around, int radius, int minDist)
         {
             int G = land.G, x0 = around % G, y0 = around / G, best = -1; float bs = -1e9f;
-            bool winter = sim.Climate.Phase > .66f;
+            bool winter = sim.LifePhase > .66f;
             for (int s = 0; s < 90; s++)
             {
                 float a = R() * 6.283f, r = minDist + R() * Mathf.Max(1, radius - minDist);

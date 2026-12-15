@@ -430,7 +430,7 @@ namespace Terrarium
                 if (plan != null)
                 {
                     float labour = plan.Ha * (8 + 60 * plan.work);   // felling and burning off the wood takes longest
-                    b.projects.Add(new Project { what = "field", labour = labour, site = plan.centre, done = () => { var f = MakeField(b, plan); if (sim.Climate.Phase < .25f) f.stage = FieldStage.Stubble; } });
+                    b.projects.Add(new Project { what = "field", labour = labour, site = plan.centre, done = () => { var f = MakeField(b, plan); if (sim.LifePhase < .25f) f.stage = FieldStage.Stubble; } });
                 }
             }
             // a daughter village when this one is crowded or has no more good land near

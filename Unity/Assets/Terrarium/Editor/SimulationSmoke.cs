@@ -1,0 +1,244 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Profiling;
+
+namespace Terrarium.EditorTools
+{
+    /// <summary>Batch only. Starts a disposable scene and exits the test editor on completion.</summary>
+    public sealed class SimulationSmoke
+    {
+        const string Key = "Terrarium.SimulationSmoke";
+        int daysRequested, startingPopulation, nextAudit;
+        double firstTime, firstDebt, cpuMs, gpuMs;
+        int cpuSamples, gpuSamples, pausedFrame;
+        Camera camera;
+        readonly FrameTiming[] timing = new FrameTiming[1];
+
+        TerrariumSim sim;
+        PeopleWorld life;
+        double started, measured;
+        int firstDay, firstFrame, lastFrame, errors;
+        bool sampling;
+
+        static int Option(string key, int fallback, int min, int max)
+        {
+            var args = Environment.GetCommandLineArgs();
+            int i = Array.IndexOf(args, key);
+            if (i < 0) return fallback;
+            if (i + 1 == args.Length || !int.TryParse(args[i + 1], out int result) || result < min || result > max)
+                throw new ArgumentException(key);
+            return result;
+        }
+
+        public static void Run()
+        {
+            if (!Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode ||
+                UnityEngine.SceneManagement.SceneManager.GetActiveScene().isDirty)
+                throw new InvalidOperationException("Use a fresh graphics-enabled batch editor.");
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            SessionState.SetBool(Key, true);
+            EditorApplication.delayCall += () => EditorApplication.delayCall += EditorApplication.EnterPlaymode;
+        }
+
+        [InitializeOnLoadMethod]
+        static void Hook()
+        {
+            if (!Application.isBatchMode) return;
+            EditorApplication.playModeStateChanged -= OnState;
+            EditorApplication.playModeStateChanged += OnState;
+        }
+
+        static void OnState(PlayModeStateChange state)
+        {
+            if (!Application.isBatchMode || state != PlayModeStateChange.EnteredPlayMode || !SessionState.GetBool(Key, false)) return;
+            SessionState.EraseBool(Key);
+            new SimulationSmoke().StartWorld();
+        }
+
+        void StartWorld()
+        {
+            Application.logMessageReceived += OnLog;
+            started = EditorApplication.timeSinceStartup;
+            EditorApplication.update += Tick;
+            try
+            {
+                var world = new GameObject("Smoke world");
+                world.SetActive(false);
+                sim = world.AddComponent<TerrariumSim>();
+                daysRequested = Option("-terrariumDays", 30, 1, 365000);
+                sim.size = Option("-terrariumSize", 256, 256, 4096);
+                if (!Mathf.IsPowerOfTwo(sim.size)) throw new ArgumentException("Size must be a power of two.");
+                sim.seed = Option("-terrariumSeed", 31415, 1, 999999);
+                sim.speed = Option("-terrariumSpeed", 100, 1, 400);
+                sim.maxStepsPerFrame = 12;
+                // Hold physical time fixed until both asynchronous maps and the founders are ready.
+                sim.paused = true;
+                life = world.AddComponent<PeopleWorld>();
+                if (Option("-terrariumRender", 0, 0, 1) == 1)
+                {
+                    var rig = new GameObject("Smoke camera");
+                    rig.SetActive(false);
+                    rig.tag = "MainCamera";
+                    camera = rig.AddComponent<Camera>();
+                    camera.orthographic = true;
+                    camera.targetTexture = new RenderTexture(1024, 576, 24);
+                    rig.AddComponent<OrbitCamera>().sim = sim;
+                    world.AddComponent<TerrariumView>().viewCamera = camera;
+                    rig.SetActive(true);
+                }
+                UnityEngine.Random.InitState(sim.seed);
+                world.SetActive(true);
+            }
+            catch (Exception e) { Fail(e); }
+        }
+
+        void OnLog(string message, string trace, LogType type)
+        {
+            if (type == LogType.Exception || type == LogType.Error || type == LogType.Assert) errors++;
+        }
+
+        void Fail(Exception e)
+        {
+            EditorApplication.update -= Tick;
+            Application.logMessageReceived -= OnLog;
+            Debug.LogException(e);
+            EditorApplication.Exit(1);
+        }
+
+        void CheckStock(float value, string name)
+        {
+            if (!(value >= -0.0001f) || float.IsInfinity(value))
+                throw new InvalidOperationException($"Invalid {name} stock {value} on day {life.CompletedDays}.");
+        }
+
+        HashSet<int> Audit(Society society)
+        {
+            var ids = new HashSet<int>();
+            foreach (var b in society.AllBands)
+            {
+                CheckStock(b.food, "food");
+                CheckStock(b.wood, "wood");
+                for (int i = 0; i < b.goods.Length; i++) CheckStock(b.goods[i], ((Good)i).ToString());
+                foreach (var p in b.People())
+                    if (!p.alive || !ids.Add(p.id)) throw new InvalidOperationException("Invalid living ID " + p.id);
+            }
+            if (ids.Count != startingPopulation + society.births - society.deaths || ids.Count != society.Population)
+                throw new InvalidOperationException($"Population mismatch {startingPopulation} + {society.births} - {society.deaths} vs {ids.Count}.");
+            return ids;
+        }
+
+        void Snapshot()
+        {
+            var previous = RenderTexture.active;
+            var frame = new Texture2D(1024, 576, TextureFormat.RGB24, false);
+            try
+            {
+                RenderTexture.active = camera.targetTexture;
+                frame.ReadPixels(new Rect(0, 0, 1024, 576), 0, 0);
+                frame.Apply();
+                File.WriteAllBytes("Library/TerrariumSmoke.png", frame.EncodeToPNG());
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                UnityEngine.Object.Destroy(frame);
+            }
+        }
+
+        static string Average(double ms, int count) => count > 0 ? (ms / count).ToString("F3") : "unavailable";
+
+        void Tick()
+        {
+            try
+            {
+                double now = EditorApplication.timeSinceStartup;
+                if (errors > 0 || now - started > 600)
+                    throw new InvalidOperationException($"Runtime errors={errors}, elapsed={now - started:F2}s.");
+                if (!life || !life.Ready || lastFrame == Time.frameCount) return;
+                lastFrame = Time.frameCount;
+                if (!sampling)
+                {
+                    startingPopulation = life.Society.Population - life.Society.births + life.Society.deaths;
+                    Audit(life.Society);
+                    firstTime = sim.SimTime;
+                    firstDebt = life.PendingDaySeconds;
+                    firstDay = life.CompletedDays;
+                    nextAudit = firstDay + 30;
+                    firstFrame = Time.frameCount;
+                    measured = now;
+                    sampling = true;
+                    sim.paused = false;
+                    return;
+                }
+                int days = life.CompletedDays - firstDay;
+                if (life.DaysProcessedThisFrame > SeasonDayClock.MaxDaysPerFrame)
+                    throw new InvalidOperationException("Exceeded daily budget.");
+                double owed = sim.SimTime - firstTime + firstDebt - days * (double)sim.Climate.yearLength / 365;
+                if (!(Math.Abs(owed - life.PendingDaySeconds) <= .001))
+                    throw new InvalidOperationException($"Clock mismatch on day {days}: {owed} vs {life.PendingDaySeconds}");
+                if (life.CompletedDays >= nextAudit)
+                {
+                    Audit(life.Society);
+                    nextAudit += 30;
+                }
+                if (Time.frameCount % 30 == 0 && FrameTimingManager.IsFeatureEnabled())
+                {
+                    FrameTimingManager.CaptureFrameTimings();
+                    if (FrameTimingManager.GetLatestTimings(1, timing) > 0)
+                    {
+                        if (timing[0].cpuFrameTime > 0) { cpuMs += timing[0].cpuFrameTime; cpuSamples++; }
+                        if (timing[0].gpuFrameTime > 0) { gpuMs += timing[0].gpuFrameTime; gpuSamples++; }
+                    }
+                }
+                if (days < daysRequested) return;
+                if (pausedFrame == 0)
+                {
+                    pausedFrame = Time.frameCount;
+                    sim.paused = true;
+                    return;
+                }
+                if (life.DaysProcessedThisFrame != 0 || sim.StepsThisFrame != 0 || days != daysRequested)
+                    throw new InvalidOperationException("Paused world advanced.");
+                if (Time.frameCount - pausedFrame < 3) return;
+                var ids = Audit(life.Society);
+
+                double elapsed = now - measured;
+                long allocated = Profiler.GetTotalAllocatedMemoryLong();
+                if (camera) Snapshot();
+                using var graph = new MemoryStream();
+                var refs = new object[] { sim };
+                var root = life.Capture();
+                GraphSerializer.Save(graph, root, refs);
+                graph.Position = 0;
+                var copy = (SaveRoot)GraphSerializer.Load(graph, refs, out string report);
+                if (report.Length != 0 || copy.day != root.day || copy.dayAcc != root.dayAcc ||
+                    copy.dayAccCorrection != root.dayAccCorrection || !ids.SetEquals(Audit(copy.society)))
+                    throw new InvalidOperationException("Graph round trip failed. " + report);
+                using var state = new MemoryStream();
+                sim.SaveState(new BinaryWriter(state));
+                state.Position = 0;
+                var reader = new BinaryReader(state);
+                var (size, scenario, seed) = TerrariumSim.PeekState(reader);
+                sim.LoadState(reader, size, scenario, seed);
+                life.Restore(copy);
+                if (errors > 0 || state.Position != state.Length || life.CompletedDays != root.day ||
+                    life.PendingDaySeconds != root.dayAcc || !ids.SetEquals(Audit(life.Society)))
+                    throw new InvalidOperationException("GPU and living-world restore failed.");
+                Debug.Log($"Terrarium smoke passed. size={sim.N} seed={sim.seed} days={days} speed={sim.speed} " +
+                    $"render={(bool)camera} startSeconds={firstTime:F3} initial={startingPopulation} births={life.Society.births} deaths={life.Society.deaths} " +
+                    $"starved={life.Society.starved} cpuFrameMs={Average(cpuMs, cpuSamples)} gpuFrameMs={Average(gpuMs, gpuSamples)} " +
+                    $"frames={Time.frameCount - firstFrame} seconds={elapsed:F3} days/s={days / elapsed:F2} " +
+                    $"people={life.Society.Population} deer={life.Wild.Count(Species.Deer)} " +
+                    $"allocatedMiB={allocated / 1048576} graphBytes={graph.Length}");
+                EditorApplication.update -= Tick;
+                Application.logMessageReceived -= OnLog;
+                EditorApplication.Exit(0);
+            }
+            catch (Exception e) { Fail(e); }
+        }
+    }
+}

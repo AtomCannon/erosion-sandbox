@@ -61,6 +61,11 @@ namespace Terrarium
 
         public int N { get; private set; }
         public float SimTime { get; private set; }
+
+        // A daily decision may be older than the latest physical sample. Keep GPU time intact.
+        internal double? ProcessingDaySeconds { get; set; }
+        internal double LifeSeconds => ProcessingDaySeconds ?? SimTime;
+        internal float LifePhase => Climate.PhaseAt(LifeSeconds);
         public WorldState World { get; private set; }
         public float Relief => relief;
         public Climate Climate { get; } = new Climate();

@@ -1,11 +1,11 @@
 using System;
+using System.IO;
 using UnityEditor;
 using UnityEngine;
 
 namespace Terrarium.EditorTools
 {
-    /// <summary>Dependency-free smoke checks for the daily scheduler. Also callable with
-    /// Unity -batchmode -executeMethod Terrarium.EditorTools.SeasonDayClockChecks.Run.</summary>
+    /// <summary>Runs in the editor or with -executeMethod Terrarium.EditorTools.SeasonDayClockChecks.Run.</summary>
     public static class SeasonDayClockChecks
     {
         static void Require(bool condition, string message)
@@ -13,36 +13,94 @@ namespace Terrarium.EditorTools
             if (!condition) throw new InvalidOperationException(message);
         }
 
-        static int DrainFrame(ref float pending, float length)
+        static int Drain(ref SeasonDayClock clock, double elapsed, double year = 365)
         {
-            int count = 0;
-            while (count < SeasonDayClock.MaxDaysPerFrame &&
-                   SeasonDayClock.TryConsume(ref pending, length)) count++;
-            return count;
+            clock.BeginFrame(elapsed);
+            int days = 0;
+            while (clock.TryConsume(year))
+                Require(++days <= 40, "Frame limit exceeded.");
+            Require(days == clock.ProcessedThisFrame, "Incorrect frame diagnostics.");
+            return days;
         }
 
         [MenuItem("Terrarium/Diagnostics/Check Season Day Clock")]
         public static void Run()
         {
-            float pending = 0.5f;
-            Require(DrainFrame(ref pending, 1f) == 0 && pending == 0.5f,
-                "Sub-day time must be retained.");
-            pending += 0.5f;
-            Require(DrainFrame(ref pending, 1f) == 1 && pending == 0f,
-                "A completed day must execute exactly once.");
-            pending = 40.5f;
-            Require(DrainFrame(ref pending, 1f) == 40 && pending == 0.5f,
-                "Exactly reaching the frame cap must not discard the remainder.");
-            pending = 105.25f;
-            Require(DrainFrame(ref pending, 1f) == 40 && pending == 65.25f,
-                "Overdue days must remain queued.");
-            Require(DrainFrame(ref pending, 1f) == 40 && pending == 25.25f,
-                "Backlog must continue draining across frames.");
-            Require(DrainFrame(ref pending, 1f) == 25 && pending == 0.25f,
-                "All 105 days must execute, preserving fractional time.");
-            Require(DrainFrame(ref pending, 0f) == 0 && pending == 0.25f,
-                "Invalid day lengths must not advance the clock.");
-            Debug.Log("Terrarium season-day clock checks passed.");
+            SeasonDayClock c = default;
+            Require(Drain(ref c, .5) == 0 && c.PendingSeconds == .5, "Fraction lost.");
+            Require(Drain(ref c, .5) == 1 && c.PendingSeconds == 0, "Boundary counted incorrectly.");
+            Require(Drain(ref c, 40.5) == 40 && c.PendingSeconds == .5, "Remainder lost at cap.");
+            c = default;
+            Require(Drain(ref c, 105.25) == 40 && c.PendingSeconds == 65.25, "Debt lost at cap.");
+            Require(Drain(ref c, 0) == 40 && c.PendingSeconds == 25.25, "Second frame debt.");
+            Require(Drain(ref c, 0) == 25 && c.PendingSeconds == .25, "Third frame debt.");
+            Require(Drain(ref c, .75) == 1 && c.PendingSeconds == 0, "New elapsed time lost.");
+            foreach (double invalid in new[] { 0, -1, double.NaN, double.PositiveInfinity })
+                Require(Drain(ref c, 1, invalid) == 0, "Invalid year advanced the clock.");
+            Require(c.PendingSeconds == 4, "Invalid year discarded elapsed seconds.");
+            foreach (double invalid in new[] { -1, double.NaN, double.PositiveInfinity })
+            {
+                try { c.BeginFrame(invalid); throw new InvalidOperationException("Bad elapsed time accepted."); }
+                catch (ArgumentOutOfRangeException) { }
+                Require(c.PendingSeconds == 4, "Bad elapsed time poisoned queue.");
+            }
+
+            // 1,000 years of scheduler arithmetic, independent of machine frame rate.
+            c = default;
+            int total = 0;
+            for (int i = 0; i < 1000; i++)
+            {
+                total += Drain(ref c, 2400, 2400);
+                while (c.ProcessedThisFrame == 40) total += Drain(ref c, 0, 2400);
+                Require(total == (i + 1) * 365 && c.PendingSeconds == 0, "Year drift.");
+            }
+
+            var climate = new Climate { yearLength = 365, simTime = 340 };
+            c = default;
+            c.BeginFrame(340);
+            Require(c.TryConsume(365), "Queue should start on day one.");
+            double first = climate.simTime - c.PendingSeconds;
+            Require(first == 1 && climate.PhaseAt(first) < .25f, "Backlog did not start in spring.");
+            climate.Event("test", first);
+            Require(climate.notices[0].year == 1 && climate.notices[0].day == 38 &&
+                climate.Year == 2 && climate.simTime == 340, "Notice lost historical date.");
+            Require(climate.YearAt(328.5) == 2 && climate.PhaseAt(328.5) == 0, "Year rollover.");
+
+            c = SeasonDayClock.Restore(new SaveRoot { dayAcc = 105.25f });
+            Require(Drain(ref c, 0) == 40 && c.PendingSeconds == 65.25, "Legacy clock read failed.");
+            c.BeginFrame(.00000001);
+            var root = new SaveRoot { day = 40 };
+            c.Capture(root);
+            using var graph = new MemoryStream();
+            GraphSerializer.Save(graph, root, Array.Empty<object>());
+            graph.Position = 0;
+            var copy = (SaveRoot)GraphSerializer.Load(graph, Array.Empty<object>(), out string report);
+            var restored = SeasonDayClock.Restore(copy);
+            Require(report.Length == 0 && copy.day == 40 && restored.PendingSeconds == c.PendingSeconds,
+                "Save lost sub-float queue precision.");
+            Require(Drain(ref restored, 0) == 40 && Drain(ref restored, 0) == 25, "Restored debt.");
+            try { SeasonDayClock.Restore(new SaveRoot { dayAcc = float.NaN }); throw new InvalidOperationException("Bad save accepted."); }
+            catch (InvalidDataException) { }
+            CheckReplacement();
+            Debug.Log("Terrarium season-day clock, calendar, graph and save replacement checks passed.");
+        }
+
+        static void CheckReplacement()
+        {
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".terra");
+            string tmp = path + ".part";
+            try
+            {
+                File.WriteAllText(tmp, "original");
+                SaveSystem.CommitSave(tmp, path);
+                try { SaveSystem.CommitSave(tmp, path); throw new InvalidOperationException("Missing replacement accepted."); }
+                catch (IOException) { }
+                Require(File.ReadAllText(path) == "original", "Interrupted commit lost prior save.");
+                File.WriteAllText(tmp, "updated");
+                SaveSystem.CommitSave(tmp, path);
+                Require(File.ReadAllText(path) == "updated" && !File.Exists(tmp), "Replacement failed.");
+            }
+            finally { File.Delete(tmp); File.Delete(path); }
         }
     }
 }

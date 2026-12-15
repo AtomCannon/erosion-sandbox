@@ -11,6 +11,7 @@ namespace Terrarium
         public Climate climate;
         public Land land; public Wildlife wild; public Society society; public Structures structures;
         public int day; public float dayAcc; public Rng rng;
+        public double dayAccCorrection; // residual in seconds times 365, zero in legacy graphs
         public List<string> log, stats;
         public History history;
         public bool people, wildlife; public int tribeCount, farmingTribes;
@@ -68,19 +69,24 @@ namespace Terrarium
     {
         public History History { get; private set; } = new History();
 
-        public SaveRoot Capture() => new SaveRoot
+        public SaveRoot Capture()
         {
-            climate = sim.Climate, land = Land, wild = Wild, society = Society, structures = Structures,
-            day = day, dayAcc = dayAcc, rng = rng, log = Log, stats = Stats, history = History,
-            people = people, wildlife = wildlife, tribeCount = tribeCount, farmingTribes = farmingTribes
-        };
+            var root = new SaveRoot
+            {
+                climate = sim.Climate, land = Land, wild = Wild, society = Society, structures = Structures,
+                day = day, rng = rng, log = Log, stats = Stats, history = History,
+                people = people, wildlife = wildlife, tribeCount = tribeCount, farmingTribes = farmingTribes
+            };
+            clock.Capture(root);
+            return root;
+        }
 
         /// <summary>Take over a loaded state. Call right after the engine has been rebuilt from the same save.</summary>
         public void Restore(SaveRoot s)
         {
             Land = s.land; Wild = s.wild; Society = s.society; Structures = s.structures;
             Society.chronicle = Chronicle; Society.st = Structures;
-            rng = s.rng ?? new Rng(sim.seed * 31 + 7); day = s.day; dayAcc = s.dayAcc;
+            rng = s.rng ?? new Rng(sim.seed * 31 + 7); day = s.day; clock = SeasonDayClock.Restore(s);
             Log.Clear(); if (s.log != null) Log.AddRange(s.log);
             Stats.Clear(); if (s.stats != null) Stats.AddRange(s.stats);
             History = s.history ?? new History();
