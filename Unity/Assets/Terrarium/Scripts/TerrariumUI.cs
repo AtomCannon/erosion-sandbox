@@ -5,10 +5,11 @@ using UnityEngine.InputSystem;
 namespace Terrarium
 {
     /// <summary>
-    /// The interface, kept out of the way of the map: a status line at the top, a bar along the bottom
-    /// with the time controls and three tabs (World, Civilizations, Saves) that open a drawer above it,
-    /// and a Views button at the bottom right for map styles and overlays, in the manner of a strategy
-    /// game's map filters. H hides everything. The world runs on its own; all of this is optional.
+    /// The interface, kept out of the way of the world: a quiet frame of type around the edges (see
+    /// TerrariumChrome), a rail of icons on the left that opens one drawer at a time (World, Shape the land,
+    /// Civilizations, Views, Chronicle, Saves), a ruler of years along the bottom with the time controls,
+    /// and a small layers panel in the corner. H hides everything. The world runs on its own; all of this
+    /// is optional.
     /// </summary>
     [RequireComponent(typeof(TerrariumSim))]
     public sealed partial class TerrariumUI : MonoBehaviour
@@ -19,14 +20,15 @@ namespace Terrarium
         public int mapView, mapOre, waterView;   // mapOre picks out one ore in the geology view; waterView 1 flow, 2 temperature
         public bool showKey = true;              // the map key (K)
         public bool geologyView { get => mapView == 1; set => mapView = value ? 1 : mapView == 1 ? 0 : mapView; }
-        public bool viewsOpen, timelineOpen;
-        int tab;                                 // 0 closed, 1 world, 2 civilizations, 3 saves
+        public bool timelineOpen;
+        public bool viewsOpen { get => tab == 4; set => tab = value ? 4 : tab == 4 ? 0 : tab; }
+        int tab;                                 // 0 closed, 1 world, 2 civilizations, 3 saves, 4 views, 5 chronicle
         int worldSub, civSub;
 
         enum Tool { Look, Sand, Clay, Gravel, Dig, Smooth, Water, Spring, Drain, Fire }
         static readonly string[] ToolNames = { "Look", "Sand", "Clay", "Gravel", "Dig", "Smooth", "Water", "Spring", "Drain", "Fire" };
         static readonly int[] Sizes = { 512, 1024, 2048 };
-        const float BarH = 60, BarSpace = 86;    // the bottom bar, and the room it takes with its margin
+        const float BarSpace = 120;              // the room the ruler of years takes along the bottom
 
         TerrariumSim sim;
         PeopleWorld life;
@@ -35,7 +37,6 @@ namespace Terrarium
         Tool tool = Tool.Look;
         float brushSize = 9, strength = .5f, fps = 60;
         int pendingSize; Scenario pendingScenario;
-        Rect hud, bar;
         Vector3 hit; bool hasHit;
         GUIStyle box, label, small, head;
         bool placing;                            // founding a civilization: the next click places it
@@ -92,7 +93,8 @@ namespace Terrarium
             float s = UiScale;
             Vector2 mp = m != null ? m.position.ReadValue() : Vector2.zero;
             Vector2 gp = new Vector2(mp.x, Screen.height - mp.y) / s;
-            bool overUi = !hidden && (hud.Contains(gp) || bar.Contains(gp) || uiRects.Exists(r => r.Contains(gp)) || (civ && civ.PanelRect.Contains(gp)));
+            TrackRest(gp, m);
+            bool overUi = !hidden && (railRect.Contains(gp) || rulerRect.Contains(gp) || cornerRect.Contains(gp) || uiRects.Exists(r => r.Contains(gp)) || (civ && civ.PanelRect.Contains(gp)));
             if (orbit) orbit.blockMouse = overUi;
             if (!hidden && !placing) PickInput(m, mp, overUi);
 
@@ -141,6 +143,7 @@ namespace Terrarium
         }
 
         // ---- the map styles: what each asks of the camera, the trees, the clouds and the overlays
+        bool agentsHidden;
         int shownView = 0; bool treesBefore = true, cloudsBefore = true, civBefore;
         void ApplyViews()
         {
@@ -155,7 +158,7 @@ namespace Terrarium
                 shownView = mapView;
             }
             if (orbit) orbit.topDown = mapView == 7;
-            if (life) life.hideAgents = mapView == 7;
+            if (life) life.hideAgents = mapView == 7 || agentsHidden;
             Shader.SetGlobalFloat("_TGeoView", mapView == 1 ? 1 : 0);
             Shader.SetGlobalFloat("_TMapView", mapView);
             Shader.SetGlobalFloat("_TMapOre", mapView == 1 ? mapOre : 0);
@@ -175,7 +178,8 @@ namespace Terrarium
 
 
         // ---- look: a dark glass panel, soft rounded controls, one teal accent
-        static readonly Color Ink = new Color(.90f, .93f, .95f), Quiet = new Color(.60f, .66f, .71f), Accent = new Color(.30f, .76f, .78f);
+        static readonly Color Ink = new Color(.94f, .93f, .90f), Quiet = new Color(.70f, .69f, .65f), Accent = new Color(.86f, .80f, .60f);
+        static readonly Color LinkInk = new Color(.95f, .87f, .66f);
         GUISkin skin;
 
         static Texture2D Round(int size, float radius, Color fill, Color edge, float stripe = 0)
@@ -202,13 +206,13 @@ namespace Terrarium
 
         static GUIStyle Pill(GUIStyle from, Font f, Color fillN, Color fillH, Color fillA, Color fillOn)
         {
-            var st = new GUIStyle(from) { font = f, fontSize = 12, alignment = TextAnchor.MiddleCenter, border = new RectOffset(8, 8, 8, 8),
-                padding = new RectOffset(8, 8, 5, 6), margin = new RectOffset(2, 2, 2, 2), fixedHeight = 26 };
-            Color edge = new Color(1, 1, 1, .07f);
-            st.normal.background = Round(24, 7, fillN, edge); st.normal.textColor = Ink;
-            st.hover.background = Round(24, 7, fillH, edge); st.hover.textColor = Color.white;
-            st.active.background = Round(24, 7, fillA, edge); st.active.textColor = Color.white;
-            st.onNormal.background = Round(24, 7, fillOn, new Color(1, 1, 1, .18f)); st.onNormal.textColor = Color.white;
+            var st = new GUIStyle(from) { font = f, fontSize = 12, alignment = TextAnchor.MiddleCenter, border = new RectOffset(6, 6, 6, 6),
+                padding = new RectOffset(10, 10, 5, 6), margin = new RectOffset(2, 2, 2, 2), fixedHeight = 28 };
+            Color edge = new Color(1, 1, 1, .08f);
+            st.normal.background = Round(24, 4, fillN, edge); st.normal.textColor = Ink;
+            st.hover.background = Round(24, 4, fillH, new Color(1, 1, 1, .14f)); st.hover.textColor = Color.white;
+            st.active.background = Round(24, 4, fillA, edge); st.active.textColor = Color.white;
+            st.onNormal.background = Round(24, 4, fillOn, new Color(Accent.r, Accent.g, Accent.b, .55f)); st.onNormal.textColor = Color.white;
             st.onHover.background = st.onNormal.background; st.onHover.textColor = Color.white;
             st.onActive.background = st.onNormal.background; st.onActive.textColor = Color.white;
             st.focused.background = st.normal.background; st.onFocused.background = st.onNormal.background;
@@ -218,53 +222,50 @@ namespace Terrarium
         void Styles()
         {
             if (skin != null) return;
-            Font f = Font.CreateDynamicFontFromOSFont(new[] { "Segoe UI", "Segoe UI Variable Text", "Helvetica Neue", "Arial" }, 14);
+            Font f = UiFont(1), fm = UiFont(2), fl = UiFont(0);
             skin = Instantiate(GUI.skin); skin.hideFlags = HideFlags.DontSave;
             skin.font = f;
-            box = new GUIStyle(GUI.skin.box) { border = new RectOffset(12, 12, 12, 12), padding = new RectOffset(16, 14, 14, 12) };
-            box.normal.background = Round(32, 11, new Color(.055f, .07f, .085f, .78f), new Color(1, 1, 1, .08f));
+            box = new GUIStyle(Glass()) { padding = new RectOffset(16, 14, 14, 12) };
             label = new GUIStyle(GUI.skin.label) { font = f, fontSize = 13, wordWrap = false, padding = new RectOffset(0, 0, 3, 3), normal = { textColor = Ink } };
             small = new GUIStyle(label) { fontSize = 11, wordWrap = true, normal = { textColor = Quiet } };
-            head = new GUIStyle(label) { fontSize = 11, fontStyle = FontStyle.Bold, padding = new RectOffset(0, 0, 10, 2), normal = { textColor = Accent } };
-            title = new GUIStyle(label) { fontSize = 19, fontStyle = FontStyle.Bold, padding = new RectOffset(0, 0, 0, 0), normal = { textColor = Color.white } };
+            head = new GUIStyle(label) { font = fm, fontSize = 10, padding = new RectOffset(0, 0, 10, 4), normal = { textColor = new Color(.80f, .78f, .72f) } };
+            title = new GUIStyle(label) { font = fl, fontSize = 17, padding = new RectOffset(0, 0, 2, 0), normal = { textColor = Color.white } };
             value = new GUIStyle(label) { alignment = TextAnchor.MiddleRight, normal = { textColor = Quiet } };
-            skin.button = Pill(GUI.skin.button, f, new Color(1, 1, 1, .055f), new Color(1, 1, 1, .11f), new Color(1, 1, 1, .17f),
-                               new Color(Accent.r * .62f, Accent.g * .62f, Accent.b * .62f, .92f));
-            // slider: a thin track with a round thumb
+            skin.button = Pill(GUI.skin.button, f, new Color(1, 1, 1, .045f), new Color(1, 1, 1, .09f), new Color(1, 1, 1, .14f),
+                               new Color(Accent.r * .42f, Accent.g * .42f, Accent.b * .40f, .75f));
+            // slider: a hairline track with a small round thumb
             var track = new GUIStyle { fixedHeight = 16, border = new RectOffset(4, 4, 0, 0), margin = new RectOffset(4, 4, 7, 4) };
-            track.normal.background = Round(16, 2, new Color(1, 1, 1, .16f), new Color(0, 0, 0, 0), 4);
+            track.normal.background = Round(16, 1, new Color(1, 1, 1, .20f), new Color(0, 0, 0, 0), 2);
             skin.horizontalSlider = track;
-            var thumb = new GUIStyle { fixedWidth = 14, fixedHeight = 14, margin = new RectOffset(0, 0, 1, 0) };
+            var thumb = new GUIStyle { fixedWidth = 12, fixedHeight = 12, margin = new RectOffset(0, 0, 2, 0) };
             thumb.normal.background = Round(28, 13, Accent, new Color(1, 1, 1, .35f));
-            thumb.hover.background = Round(28, 13, Color.Lerp(Accent, Color.white, .25f), new Color(1, 1, 1, .5f));
+            thumb.hover.background = Round(28, 13, Color.Lerp(Accent, Color.white, .3f), new Color(1, 1, 1, .5f));
             thumb.active.background = thumb.hover.background;
             skin.horizontalSliderThumb = thumb;
             // thin scrollbar
-            var vs = new GUIStyle { fixedWidth = 5, margin = new RectOffset(6, 0, 0, 0), border = new RectOffset(2, 2, 2, 2) };
-            vs.normal.background = Round(8, 2.5f, new Color(1, 1, 1, .04f), new Color(0, 0, 0, 0));
-            var vt = new GUIStyle { fixedWidth = 5, border = new RectOffset(2, 2, 2, 2) };
-            vt.normal.background = Round(8, 2.5f, new Color(1, 1, 1, .22f), new Color(0, 0, 0, 0));
+            var vs = new GUIStyle { fixedWidth = 4, margin = new RectOffset(6, 0, 0, 0), border = new RectOffset(2, 2, 2, 2) };
+            vs.normal.background = Round(8, 2.5f, new Color(1, 1, 1, .03f), new Color(0, 0, 0, 0));
+            var vt = new GUIStyle { fixedWidth = 4, border = new RectOffset(2, 2, 2, 2) };
+            vt.normal.background = Round(8, 2.5f, new Color(1, 1, 1, .18f), new Color(0, 0, 0, 0));
             skin.verticalScrollbar = vs; skin.verticalScrollbarThumb = vt;
             skin.verticalScrollbarUpButton = GUIStyle.none; skin.verticalScrollbarDownButton = GUIStyle.none;
-            zone = new GUIStyle(label) { fontStyle = FontStyle.Bold, normal = { textColor = Accent } };
+            var tf = new GUIStyle(skin.textField) { font = f, fontSize = 13, padding = new RectOffset(10, 10, 6, 6), fixedHeight = 28, border = new RectOffset(6, 6, 6, 6) };
+            tf.normal.background = Round(24, 4, new Color(0, 0, 0, .22f), new Color(1, 1, 1, .12f)); tf.normal.textColor = Ink;
+            tf.focused.background = Round(24, 4, new Color(0, 0, 0, .3f), new Color(Accent.r, Accent.g, Accent.b, .5f)); tf.focused.textColor = Color.white;
+            tf.hover.background = tf.normal.background; tf.hover.textColor = Ink;
+            skin.textField = tf;
+            zone = new GUIStyle(label) { font = fm, normal = { textColor = Accent } };
             insp = new GUIStyle(label) { fontSize = 12, padding = new RectOffset(0, 0, 2, 2) };
-            rule = new GUIStyle { fixedHeight = 1, margin = new RectOffset(0, 0, 8, 2) };
+            rule = new GUIStyle { fixedHeight = 1, margin = new RectOffset(0, 0, 10, 2) };
             rule.normal.background = Round(4, 1, new Color(1, 1, 1, .08f), new Color(0, 0, 0, 0));
-            linkLabel = new GUIStyle(label) { normal = { textColor = new Color(.62f, .90f, .92f) } };
+            linkLabel = new GUIStyle(label) { normal = { textColor = LinkInk }, hover = { textColor = Color.white } };
             wrapSmall = new GUIStyle(label) { fontSize = 12, wordWrap = true };
-            linkSmall = new GUIStyle(wrapSmall) { normal = { textColor = new Color(.62f, .90f, .92f) }, hover = { textColor = Color.white } };
-            // the bottom bar's tabs: flat text that lights up teal underneath when open
-            barTab = new GUIStyle(skin.button) { fontSize = 13, fontStyle = FontStyle.Bold, fixedHeight = 34 };
-            barTab.normal.background = Round(24, 8, new Color(1, 1, 1, .0f), new Color(0, 0, 0, 0));
-            barTab.normal.textColor = Quiet;
-            barTab.hover.background = Round(24, 8, new Color(1, 1, 1, .08f), new Color(0, 0, 0, 0));
-            barTab.onNormal.background = Round(24, 8, new Color(Accent.r * .55f, Accent.g * .55f, Accent.b * .55f, .85f), new Color(1, 1, 1, .16f));
-            barTab.onHover.background = barTab.onNormal.background; barTab.onActive.background = barTab.onNormal.background;
+            linkSmall = new GUIStyle(wrapSmall) { normal = { textColor = LinkInk }, hover = { textColor = Color.white } };
             onBtn = new GUIStyle(skin.button);
             onBtn.normal = skin.button.onNormal; onBtn.hover = skin.button.onHover; onBtn.active = skin.button.onActive;
             CardStyles();
         }
-        GUIStyle barTab, onBtn;
+        GUIStyle onBtn;
         GUIStyle title, value, rule, zone, insp, linkLabel, wrapSmall, linkSmall;
 
 
@@ -272,7 +273,7 @@ namespace Terrarium
         void Section(string name)
         {
             GUILayout.Box(GUIContent.none, rule, GUILayout.ExpandWidth(true));
-            GUILayout.Label(name.ToUpperInvariant(), head);
+            GUILayout.Label(Caps(name), head);
         }
 
         readonly List<Rect> uiRects = new List<Rect>();
@@ -289,88 +290,80 @@ namespace Terrarium
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1));
             float W = Screen.width / s, H = Screen.height / s;
 
-            // ---- status line along the top
             var cl = sim.Climate;
-            float peakC = cl.temp - .0065f * sim.Relief;
-            string spd = sim.paused ? "Paused" : SpeedText(sim.ActualSpeed) + (sim.ActualSpeed < sim.speed * .8f ? $" (asked {SpeedText(sim.speed)})" : "");
-            string status = $"Year {cl.Year}, day {cl.DayOfYear}  ·  {cl.SeasonName}  ·  {F(cl.temp)}°F, peaks {F(peakC)}°F  ·  {cl.WeatherName}, wind {Mathf.RoundToInt(cl.windSpeed * 2.237f)} mph from the {Compass(-cl.windDir)}  ·  {spd}  ·  {Mathf.RoundToInt(fps)} fps";
-            string pop = life ? life.Summary() : "";
-            if (pop.Length > 0) status += "  ·  " + pop;
-            float sw = label.CalcSize(new GUIContent(status)).x + 36;
-            hud = new Rect(W / 2 - sw / 2, 12, sw, 32);
-            GUI.Box(hud, GUIContent.none, box);
-            GUI.Label(new Rect(hud.x + 18, hud.y + 6, hud.width - 36, 22), status, label);
+            if (civ) civ.maxBottom = KeyTop(H) - 14;
+            Chrome(W, H);
             Notices(W, cl);
-
-            Bar(W, H);
-            if (tab != 0) Drawer(W, H);
-            ViewsButton(W, H);
-            if (viewsOpen) ViewsPanel(W, H);
+            Drawer(W, H);
             Inspector(W);
             MapKey(W, H);
             ProfileCards(W, H);
-            if (timelineOpen) Timeline(W, H);
+            Timeline(W, H);
             Toasts(W, H);
             GUI.skin = oldSkin;
         }
 
-        // ---------------------------------------------------------------- the bottom bar
-        void Bar(float W, float H)
-        {
-            float bw = 720;
-            bar = new Rect(W / 2 - bw / 2, H - BarH - 14, bw, BarH);
-            GUI.Box(bar, GUIContent.none, box);
-            GUILayout.BeginArea(new Rect(bar.x + 14, bar.y + 13, bar.width - 28, 36));
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button(sim.paused ? "▶" : "❚❚", GUILayout.Width(40))) sim.paused = !sim.paused;
-            GUILayout.Space(4);
-            GUILayout.BeginVertical(GUILayout.Width(120));
-            GUILayout.Space(2);
-            float ls = GUILayout.HorizontalSlider(Mathf.Log(sim.speed, 400f), 0, 1);
-            sim.speed = Mathf.Max(1, Mathf.Round(Mathf.Pow(400f, ls)));
-            GUILayout.EndVertical();
-            GUILayout.Label(SpeedText(sim.speed), value, GUILayout.Width(64));
-            GUILayout.Space(10);
-            string[] tabs = { "World", "Civilizations", "Saves" };
-            for (int i = 0; i < 3; i++)
-            {
-                bool on = GUILayout.Toggle(tab == i + 1, tabs[i], barTab, GUILayout.Width(i == 1 ? 118 : 84));
-                if (on && tab != i + 1) tab = i + 1; else if (!on && tab == i + 1) tab = 0;
-            }
-            GUILayout.Space(6);
-            timelineOpen = GUILayout.Toggle(timelineOpen, "Timeline", barTab, GUILayout.Width(84));
-            GUILayout.EndHorizontal();
-            GUILayout.EndArea();
-        }
-
-        Vector2 drawerScroll;
+        // ---------------------------------------------------------------- the drawer beside the rail
+        Vector2 drawerScroll; int drawerTab; float drawerH, drawerHeadH = 90, drawerBodyH = 400;
+        static readonly string[] DrawerNames = { "", "World", "Civilizations", "Saves", "Views", "Chronicle" };
         void Drawer(float W, float H)
         {
-            float dw = 600, dh = Mathf.Min(tab == 2 && civSub == 2 ? 640 : 560, H - BarSpace - 80);
-            var r = new Rect(W / 2 - dw / 2, H - BarSpace - dh - 6, dw, dh);
-            Cover(r);
+            float a = Fade(1001, tab != 0, .13f, .09f);
+            if (tab != 0) drawerTab = tab;
+            if (a <= 0 || drawerTab == 0) return;
+            // the drawer grows and shrinks to what it holds, gently
+            float dw = 540, maxH = H - 96 - 136;
+            float want = Mathf.Clamp(drawerHeadH + drawerBodyH + 30, 200, maxH);
+            if (Event.current.type == EventType.Repaint)
+                drawerH = drawerH < 1 ? want : Mathf.Lerp(drawerH, want, 1 - Mathf.Exp(-Mathf.Min(Time.unscaledDeltaTime, .1f) / .09f));
+            float dh = Mathf.Round(Mathf.Clamp(drawerH, 200, maxH));
+            var r = new Rect(Mathf.Round(84 - 14 * (1 - a)), 96, dw, dh);
+            if (tab != 0) Cover(r);
+            var oc = GUI.color; GUI.color = new Color(oc.r, oc.g, oc.b, oc.a * a);
+            bool oe = GUI.enabled; if (tab == 0) GUI.enabled = false;
             GUILayout.BeginArea(r, solid);
             GUILayout.BeginHorizontal();
-            GUILayout.Label(tab == 1 ? "World" : tab == 2 ? "Civilizations" : "Saves", title);
+            GUILayout.Label(Caps(drawerTab == 1 && worldSub == 1 ? "Shape the land" : DrawerNames[drawerTab]), title);
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("×", GUILayout.Width(30))) tab = 0;
+            if (CloseButton()) tab = 0;
             GUILayout.EndHorizontal();
-            if (tab == 1) SubTabs(ref worldSub, "New world", "Shape the land", "Climate", "Time");
-            if (tab == 2) SubTabs(ref civSub, "Overview", "Rankings", "Found one", "Settings");
+            if (drawerTab == 1) SubTabs(ref worldSub, "New world", "Shape the land", "Climate", "Time");
+            if (drawerTab == 2) SubTabs(ref civSub, "Overview", "Rankings", "Found one", "Settings");
+            if (Event.current.type == EventType.Repaint) drawerHeadH = GUILayoutUtility.GetLastRect().yMax;
             drawerScroll = GUILayout.BeginScrollView(drawerScroll, false, false, GUIStyle.none, skin.verticalScrollbar);
-            if (tab == 1) WorldTab();
-            else if (tab == 2) CivTab();
-            else SavesTab();
+            GUILayout.BeginVertical();
+            if (drawerTab == 1) WorldTab();
+            else if (drawerTab == 2) CivTab();
+            else if (drawerTab == 3) SavesTab();
+            else if (drawerTab == 4) ViewsBody();
+            else ChronicleBody(sim.Climate);
+            GUILayout.EndVertical();
+            if (Event.current.type == EventType.Repaint) drawerBodyH = GUILayoutUtility.GetLastRect().height;
             GUILayout.EndScrollView();
             GUILayout.EndArea();
+            GUI.enabled = oe; GUI.color = oc;
+        }
+
+        bool CloseButton()
+        {
+            var cr = GUILayoutUtility.GetRect(26, 26, GUILayout.Width(26), GUILayout.Height(26));
+            return CloseButton(cr);
+        }
+        bool CloseButton(Rect cr)
+        {
+            bool hov = cr.Contains(Event.current.mousePosition);
+            Glyph(new Rect(cr.x + 7, cr.y + 7, 12, 12), icClose, new Color(1, 1, 1, hov ? .95f : .5f));
+            return GUI.Button(cr, GUIContent.none, GUIStyle.none);
         }
 
         void SubTabs(ref int sub, params string[] names)
         {
+            GUILayout.Space(6);
             GUILayout.BeginHorizontal();
-            for (int i = 0; i < names.Length; i++) if (GUILayout.Toggle(sub == i, names[i], "Button")) { if (sub != i) drawerScroll = Vector2.zero; sub = i; }
+            for (int i = 0; i < names.Length; i++) if (GUILayout.Toggle(sub == i, Caps(names[i]), subTab)) { if (sub != i) drawerScroll = Vector2.zero; sub = i; }
             GUILayout.EndHorizontal();
-            GUILayout.Space(4);
+            GUILayout.Box(GUIContent.none, rule, GUILayout.ExpandWidth(true));
+            GUILayout.Space(2);
         }
 
         // ---------------------------------------------------------------- world
@@ -381,7 +374,7 @@ namespace Terrarium
             {
                 Section("Size");
                 GUILayout.BeginHorizontal();
-                foreach (var n in Sizes) if (GUILayout.Toggle(pendingSize == n, $"{n}²  ({n * 6 / 1000f:0.#} km)", "Button")) pendingSize = n;
+                foreach (var n in Sizes) if (GUILayout.Toggle(pendingSize == n, $"{n}²  ({n * 6 / 1609.34f:0.#} mi)", "Button")) pendingSize = n;
                 GUILayout.EndHorizontal();
                 Section("Landscape");
                 GUILayout.BeginHorizontal();
@@ -660,52 +653,8 @@ namespace Terrarium
         SaveHeader confirmDelete;
 
         // ---------------------------------------------------------------- views
-        Texture2D viewsIcon;
-        void ViewsButton(float W, float H)
+        void ViewsBody()
         {
-            var r = new Rect(W - 132, H - BarH - 14, 118, BarH);
-            Cover(r);
-            GUI.Box(r, GUIContent.none, box);
-            if (!viewsIcon) viewsIcon = LayersIcon();
-            if (GUI.Button(new Rect(r.x + 8, r.y + 8, r.width - 16, r.height - 16), GUIContent.none, viewsOpen ? onBtn : GUI.skin.button)) viewsOpen = !viewsOpen;
-            GUI.DrawTexture(new Rect(r.x + 18, r.y + 16, 28, 28), viewsIcon);
-            GUI.Label(new Rect(r.x + 52, r.y + 19, 60, 22), "Views", label);
-        }
-
-        static Texture2D LayersIcon()
-        {
-            const int S = 56;
-            var t = new Texture2D(S, S, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave };
-            for (int y = 0; y < S; y++)
-                for (int x = 0; x < S; x++)
-                {
-                    float u = (x + .5f) / S * 2 - 1, v = (y + .5f) / S * 2 - 1, a = 0;
-                    for (int k = 0; k < 3; k++)
-                    {
-                        float cy = .38f - k * .36f;
-                        float d = Mathf.Abs(u) * .5f + Mathf.Abs(v - cy) * 1.25f - .42f;    // a flat diamond, one per layer
-                        float edge = Mathf.Clamp01(1 - Mathf.Abs(d) * S * .35f);
-                        float fill = k == 0 ? Mathf.Clamp01(-d * S * .35f) * .35f : 0;
-                        a = Mathf.Max(a, Mathf.Max(edge, fill));
-                    }
-                    t.SetPixel(x, y, new Color(Accent.r, Accent.g, Accent.b, a));
-                }
-            t.Apply();
-            return t;
-        }
-
-        void ViewsPanel(float W, float H)
-        {
-            float pw = 340, ph = Mathf.Min(civ && civ.visible ? 660 : 520, H - BarSpace - 70);
-            var r = new Rect(W - pw - 14, H - BarSpace - ph - 6, pw, ph);
-            Cover(r);
-            GUILayout.BeginArea(r, solid);
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Views", title);
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button("×", GUILayout.Width(30))) viewsOpen = false;
-            GUILayout.EndHorizontal();
-            viewsScroll = GUILayout.BeginScrollView(viewsScroll, false, false, GUIStyle.none, skin.verticalScrollbar);
             Section("Map");
             ViewRow(new[] { "Natural", "Elevation", "Strategic (M)" }, new[] { 0, 6, 7 });
             Section("Land");
@@ -767,11 +716,8 @@ namespace Terrarium
             if (view && mapView == 0) view.drawTrees = GUILayout.Toggle(view.drawTrees, "Trees", "Button");
             if (GUILayout.Button("Hide all (H)")) hidden = true;
             GUILayout.EndHorizontal();
-            GUILayout.Label("Right drag turns the view, middle drag or WASD pans, the wheel zooms, P switches perspective. With Look, click a settlement, mine, bridge, tower or monument for its card.", small);
-            GUILayout.EndScrollView();
-            GUILayout.EndArea();
+            GUILayout.Label("Right drag turns the view, middle drag or WASD pans, the wheel zooms toward the cursor, P switches perspective. With Look, click a settlement, mine, bridge, tower or monument for its card.", small);
         }
-        Vector2 viewsScroll;
 
         void ViewRow(string[] names, int[] ids)
         {
@@ -781,7 +727,6 @@ namespace Terrarium
         }
 
         // ---------------------------------------------------------------- notices and toasts
-        bool chronicleOpen; Vector2 chronicleScroll;
         bool Covered(Rect r)
         {
             var mpos = Event.current.mousePosition;
@@ -790,34 +735,34 @@ namespace Terrarium
             return false;
         }
 
+        GUIStyle noteL, noteK;
         void Notices(float W, Climate cl)
         {
-            float y = 50; int shown = 0;
+            float y = 30; int shown = 0;
+            if (noteL == null) { noteL = new GUIStyle(label) { fontSize = 12 }; noteK = new GUIStyle(linkLabel) { fontSize = 12 }; }
+            var nl = noteL; var nk = noteK;
             for (int k = cl.notices.Count - 1; k >= 0 && shown < 4; k--)
             {
                 var n = cl.notices[k];
                 float age = Time.unscaledTime - n.realTime;
                 if (age > 22) break;
                 string txt = n.hasPlace ? n.text + "   ›" : n.text;
-                float ew = label.CalcSize(new GUIContent(txt)).x + 36;
-                var er = new Rect(W / 2 - ew / 2, y, ew, 28);
-                var c = GUI.color; GUI.color = new Color(1, 1, 1, Mathf.Clamp01((22 - age) / 3f) * (shown == 0 ? 1 : .85f));
+                float ew = nl.CalcSize(new GUIContent(txt)).x + 36;
+                float arrive = Mathf.SmoothStep(0, 1, Mathf.Clamp01(age / .6f));
+                var er = new Rect(Mathf.Round(W / 2 - ew / 2), Mathf.Round(y - 8 * (1 - arrive)), ew, 26);
+                var c = GUI.color; GUI.color = new Color(1, 1, 1, arrive * Mathf.Clamp01((22 - age) / 3f) * (shown == 0 ? 1 : .8f));
                 GUI.Box(er, GUIContent.none, box);
-                GUI.Label(new Rect(er.x + 18, er.y + 4, er.width - 36, 22), txt, n.hasPlace ? linkLabel : label);
+                GUI.Label(new Rect(er.x + 18, er.y + 3, er.width - 36, 22), txt, n.hasPlace ? nk : nl);
                 // a panel drawn over the notice (a card, a profile, a drawer) gets the click, not the notice under it
                 if (n.hasPlace && !Covered(er) && GUI.Button(er, GUIContent.none, GUIStyle.none) && orbit) orbit.FlyTo(n.cell);
                 GUI.color = c;
-                uiRects.Add(er); y += 32; shown++;
+                uiRects.Add(er); y += 31; shown++;
             }
-            var cb = new Rect(W - 128, 12, 114, 30);
-            if (GUI.Button(cb, chronicleOpen ? "Close chronicle" : "Chronicle")) { chronicleOpen = !chronicleOpen; if (chronicleOpen) picked = null; }
-            uiRects.Add(cb);
-            if (!chronicleOpen) return;
-            var r = new Rect(W - 470 - (civ && civ.PanelRect.width > 0 ? 354 : 0), 48, 456, 520);
-            Cover(r);
-            GUILayout.BeginArea(r, solid);
-            GUILayout.Label("CHRONICLE", head);
-            chronicleScroll = GUILayout.BeginScrollView(chronicleScroll, false, false, GUIStyle.none, skin.verticalScrollbar);
+        }
+
+        void ChronicleBody(Climate cl)
+        {
+            if (cl.notices.Count == 0) GUILayout.Label("Nothing has happened yet. New villages, wars, finds, floods and fires are written here as they come.", small);
             for (int k = cl.notices.Count - 1; k >= 0; k--)
             {
                 var n = cl.notices[k];
@@ -827,8 +772,6 @@ namespace Terrarium
                 else GUILayout.Label(n.text, wrapSmall);
                 GUILayout.EndHorizontal();
             }
-            GUILayout.EndScrollView();
-            GUILayout.EndArea();
         }
 
         void Toasts(float W, float H)
@@ -838,8 +781,8 @@ namespace Terrarium
             else if (saves && Time.unscaledTime - saves.statusTime < (saves.Busy ? 999 : 5)) msg = saves.status;
             if (msg == null) return;
             float w = label.CalcSize(new GUIContent(msg)).x + 40;
-            var r = new Rect(W / 2 - w / 2, H - BarSpace - 44, w, 32);
-            GUI.Box(r, GUIContent.none, solid);
+            var r = new Rect(Mathf.Round(W / 2 - w / 2), H - BarSpace - 52, w, 32);
+            GUI.Box(r, GUIContent.none, box);
             GUI.Label(new Rect(r.x + 20, r.y + 6, w - 40, 22), msg, label);
         }
 
@@ -850,10 +793,32 @@ namespace Terrarium
                                           "Green copper staining", "Dark tin-bearing veins", "Quartz veins glinting with gold" };
 
         // What is under the cursor, as an observer would see it.
+        // It appears where the cursor comes to rest, and slips away as soon as the cursor moves on.
+        readonly List<string> inspLines = new List<string>(); float lastHitAt = -9;
         void Inspector(float W)
         {
+            if (hasHit) lastHitAt = Time.unscaledTime;
+            bool want = Time.unscaledTime - lastHitAt < .3f && restT > .35f && !placing;
+            if (Event.current.type == EventType.Layout || Event.current.type == EventType.Repaint) inspA = Fade(3200, want, .16f, .06f);
+            if (inspA <= 0) return;
+            if (want && hasHit && Event.current.type == EventType.Layout) { inspLines.Clear(); InspectorLines(inspLines); inspAt = restAt; }
+            if (inspLines.Count == 0) return;
+            float w = 0; foreach (var l in inspLines) w = Mathf.Max(w, insp.CalcSize(new GUIContent(l)).x);
+            w = Mathf.Min(Mathf.Max(w, zone.CalcSize(new GUIContent(inspLines[0])).x) + 40, 460);
+            float h = 26 + inspLines.Count * 19, H = Screen.height / UiScale;
+            float x = inspAt.x + 26, y = inspAt.y + 22 + 6 * (1 - inspA);
+            if (x + w > W - 20) x = inspAt.x - 26 - w;
+            if (y + h > H - 20) y = inspAt.y - 22 - h;
+            var r = new Rect(Mathf.Round(x), Mathf.Round(y), w, h);
+            var c = GUI.color; GUI.color = new Color(1, 1, 1, inspA);
+            GUI.Box(r, GUIContent.none, box);
+            for (int i = 0; i < inspLines.Count; i++) GUI.Label(new Rect(r.x + 20, r.y + 12 + i * 19, r.width - 36, 20), inspLines[i], i == 0 ? zone : insp);
+            GUI.color = c;
+        }
+
+        void InspectorLines(List<string> lines)
+        {
             if (!hasHit || !sim.EcoAt(hit.x, hit.z, out var e, out var e2)) return;
-            var lines = new System.Collections.Generic.List<string>();
             int mat = Mathf.Clamp(Mathf.FloorToInt(e.w), 0, 4); float cover = e.w - mat;
             string rock = Rocks[Mathf.Clamp(Mathf.FloorToInt(e2.x), 0, 3)];
             bool bare = e2.x - Mathf.Floor(e2.x) > .3f;   // only what lies bare at the surface can be seen
@@ -890,10 +855,6 @@ namespace Terrarium
             if (life) life.Describe(hit, lines);
             var air = sim.Air.At(sim.N, hit.x, hit.z);
             if (air.z > .3f) lines.Add($"{(sim.Climate.temp - .0065f * (hit.y - sim.seaLevel) < .5f ? "Snowing" : "Raining")} {air.z / 25.4f:0.00} in/h");
-            float h = 26 + lines.Count * 20;
-            var r = new Rect(W - 400 - 14 - (viewsOpen ? 354 : 0), Screen.height / UiScale - h - BarSpace, 400, h);
-            GUI.Box(r, GUIContent.none, box);
-            for (int i = 0; i < lines.Count; i++) GUI.Label(new Rect(r.x + 16, r.y + 12 + i * 20, r.width - 32, 20), lines[i], i == 0 ? zone : insp);
         }
 
         // The kind of place this is, read from what the simulation grew here (nothing is painted on).

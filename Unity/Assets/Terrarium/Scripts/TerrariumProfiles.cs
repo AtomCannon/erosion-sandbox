@@ -112,7 +112,7 @@ namespace Terrarium
             pressed = false;
             if (overUi || (mp - pressAt).magnitude > 6 || !hasHit || !life || !life.Ready || life.Society == null) return;
             Pick(new Vector2(hit.x, hit.z));
-            if (picked != null) { chronicleOpen = false; cardScroll = Vector2.zero; }
+            if (picked != null) cardScroll = Vector2.zero;
         }
 
         void Pick(Vector2 at)
@@ -139,23 +139,23 @@ namespace Terrarium
         void CardStyles()
         {
             if (cardTitle != null) return;
-            cardTitle = new GUIStyle(title) { fontSize = 17, wordWrap = false };
+            ChromeStyles();
+            cardTitle = new GUIStyle(title) { fontSize = 19, wordWrap = false };
             para = new GUIStyle(label) { fontSize = 12, wordWrap = true, padding = new RectOffset(0, 0, 2, 4), normal = { textColor = Ink } };
             statK = new GUIStyle(label) { fontSize = 12, normal = { textColor = Quiet } };
             statV = new GUIStyle(label) { fontSize = 12, normal = { textColor = Ink } };
             keySmall = new GUIStyle(label) { fontSize = 11, wordWrap = false, padding = new RectOffset(0, 0, 1, 1), normal = { textColor = Ink } };
-            nodeName = new GUIStyle(label) { fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter, wordWrap = false, padding = new RectOffset(0, 0, 0, 0) };
+            nodeName = new GUIStyle(label) { font = UiFont(2), fontSize = 11, alignment = TextAnchor.UpperCenter, wordWrap = false, padding = new RectOffset(0, 0, 0, 0) };
             nodeState = new GUIStyle(label) { fontSize = 10, alignment = TextAnchor.UpperCenter, wordWrap = false, padding = new RectOffset(0, 0, 0, 0), normal = { textColor = Quiet } };
-            tabStyle = new GUIStyle(skin.button) { fixedHeight = 26 };
-            // cards are read, not glanced at: a nearly opaque panel
-            solid = new GUIStyle(box);
-            solid.normal.background = Round(32, 11, new Color(.05f, .062f, .075f, .95f), new Color(1, 1, 1, .1f));
+            tabStyle = new GUIStyle(subTab) { font = UiFont(1), fontSize = 12 };
+            // cards are read, not glanced at: the same smoked glass, a little denser
+            solid = new GUIStyle(Glass(.84f)) { padding = new RectOffset(22, 18, 18, 14) };
         }
 
         void Fill(Rect r, Color c)
         {
             if (!whiteTex) { whiteTex = new Texture2D(1, 1) { hideFlags = HideFlags.DontSave }; whiteTex.SetPixel(0, 0, Color.white); whiteTex.Apply(); }
-            var o = GUI.color; GUI.color = c; GUI.DrawTexture(r, whiteTex); GUI.color = o;
+            var o = GUI.color; GUI.color = new Color(c.r, c.g, c.b, c.a * o.a); GUI.DrawTexture(r, whiteTex); GUI.color = o;
         }
 
         void Stat(string k, string v)
@@ -207,19 +207,38 @@ namespace Terrarium
         void DrawCard(float W, float H)
         {
             var obj = picked;
-            float h = Mathf.Clamp(H - 74 - (showKey ? keyH + 12 : 0), 260, 820);
-            var r = new Rect(14, 60, 440, h);
+            var r = CardRect(W, H);
+            // the card fits what it says, up to the room there is
+            float want = Mathf.Min(r.height, cardBodyH + 34);
+            if (Event.current.type == EventType.Repaint)
+                cardH = cardH < 1 || cardFor != obj ? want : Mathf.Lerp(cardH, want, 1 - Mathf.Exp(-Mathf.Min(Time.unscaledDeltaTime, .1f) / .09f));
+            cardFor = obj;
+            r.height = Mathf.Round(Mathf.Clamp(cardH, 160, r.height));
             Cover(r);
             GUILayout.BeginArea(r, solid);
-            if (GUI.Button(new Rect(r.width - 42, 10, 28, 26), "×")) picked = null;
+            if (CloseButton(new Rect(r.width - 40, 12, 26, 26))) picked = null;
             cardScroll = GUILayout.BeginScrollView(cardScroll, false, false, GUIStyle.none, skin.verticalScrollbar);
+            GUILayout.BeginVertical();
             if (obj is Band b) BandCard(b);
             else if (obj is Mine m) MineCard(m);
             else if (obj is Bridge br) BridgeCard(br);
             else if (obj is Tower tw) TowerCard(tw, pickedBand);
             else if (obj is Building bl) MonumentCard(bl, pickedBand);
+            GUILayout.EndVertical();
+            if (Event.current.type == EventType.Repaint) cardBodyH = GUILayoutUtility.GetLastRect().height;
             GUILayout.EndScrollView();
             GUILayout.EndArea();
+        }
+
+        // Cards sit on the right, under the day's conditions, left of the civilization cards when those show,
+        // and clear of the layers panel and the map key below.
+        float cardH, cardBodyH = 600; object cardFor;
+        Rect CardRect(float W, float H)
+        {
+            float civW = civ && civ.PanelRect.width > 0 ? civ.PanelRect.width + 16 : 0;
+            float x = W - 30 - civW - 440, top = 150;
+            float bottom = civW > 0 ? H - BarSpace - 10 : KeyTop(H) - 14;
+            return new Rect(x, top, 440, Mathf.Clamp(bottom - top, 260, 820));
         }
 
         void Header(Tribe t, string name, string sub)
@@ -461,12 +480,13 @@ namespace Terrarium
         {
             var t = profile;
             // beside the card when one is open, else in the middle; clear of the peoples' cards on the right
-            float left = picked != null ? 14 + 440 + 12 : 14, right = W - (civ && civ.PanelRect.width > 0 ? 368 : 14);
-            float w = Mathf.Clamp(right - left, 560, 840), h = Mathf.Min(820, H - 56 - BarSpace - 8);
-            var r = new Rect(picked != null ? left : Mathf.Max(left, (left + right) / 2 - w / 2), 56, w, h);
+            float left = tab != 0 ? 84 + 540 + 16 : 84;
+            float right = picked != null ? CardRect(W, H).x - 16 : W - 30 - (civ && civ.PanelRect.width > 0 ? civ.PanelRect.width + 16 : 0);
+            float w = Mathf.Clamp(right - left, 560, 840), h = Mathf.Min(820, H - 96 - BarSpace - 10);
+            var r = new Rect(Mathf.Round(right - left >= w ? (left + right) / 2 - w / 2 : right - w), 96, w, h);
             Cover(r);
             GUILayout.BeginArea(r, solid);
-            if (GUI.Button(new Rect(r.width - 42, 10, 28, 26), "×")) profile = null;
+            if (CloseButton(new Rect(r.width - 40, 12, 26, 26))) profile = null;
             Header(t, "The " + t.name, $"{t.era} · {t.Count} people · {Villages(t)} villages, {t.bands.Count - Villages(t)} camps" + (t.bands.Count == 0 ? " · gone from the valley" : ""));
             GUILayout.BeginHorizontal();
             string[] tabs = { "Overview", "Technology", "History", "Settlements" };
@@ -779,13 +799,14 @@ namespace Terrarium
             GUI.Label(new Rect(lr.xMax - 100, lr.y, 100, 16), hi, new GUIStyle(keySmall) { alignment = TextAnchor.UpperRight });
         }
 
-        void KeyHead(string s) { GUILayout.Label(s.ToUpperInvariant(), head); }
+        void KeyHead(string s) { GUILayout.Label(Caps(s), head); }
+        float KeyTop(float H) => (cornerTop > 0 ? cornerTop : H - 200) - 14 - (keyH > 0 ? keyH : 0);
 
         void MapKey(float W, float H)
         {
-            if (!showKey) { keyH = 0; return; }
+            if (!showKey || (mapView == 0 && !(civ && civ.visible))) { keyH = 0; return; }   // the natural view needs no key
             CardStyles();
-            var r = new Rect(14, H - keyH - 14, 304, keyH);
+            var r = new Rect(W - 30 - 304, KeyTop(H), 304, keyH);
             Cover(r);
             GUI.Box(r, GUIContent.none, solid);
             GUILayout.BeginArea(new Rect(r.x + 16, r.y + 6, r.width - 30, H));

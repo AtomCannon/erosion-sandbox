@@ -47,9 +47,10 @@ namespace Terrarium
         void OnEnable()
         {
             sim = GetComponent<TerrariumSim>();
-            // a quiet slate backdrop rather than the old brown
+            // the world floats in pale mist (TerrariumBackdrop); the clear colour matches its lower edge
             var bgCam = viewCamera ? viewCamera : Camera.main;
-            if (bgCam) { bgCam.clearFlags = CameraClearFlags.SolidColor; bgCam.backgroundColor = new Color(.066f, .078f, .094f); }
+            if (bgCam) { bgCam.clearFlags = CameraClearFlags.SolidColor; bgCam.backgroundColor = new Color(.62f, .61f, .58f); }
+            backdropMat = new Material(Resources.Load<Shader>("TerrariumBackdrop"));
             terrainMat = new Material(Resources.Load<Shader>("TerrariumTerrain"));
             waterMat = new Material(Resources.Load<Shader>("TerrariumWater"));
             skirtEarth = new Material(Resources.Load<Shader>("TerrariumSkirt"));
@@ -134,6 +135,9 @@ namespace Terrarium
             chunkMeshes[step] = m;
             return m;
         }
+
+        /// <summary>The underside of the slab: deep enough that the cut faces read as a core of the earth.</summary>
+        public static float SkirtBase(int N) => -N * .07f;
 
         static Mesh BuildSkirt(int N)
         {
@@ -265,13 +269,34 @@ namespace Terrarium
             }
             LastDrawCalls = calls; LastStep = minStep == 999 ? 0 : minStep;
 
-            var sb = new Bounds(Vector3.up * (sim.Relief * .5f) * VEX, new Vector3(N + 2, (sim.Relief + 120) * VEX, N + 2));
+            float baseY = SkirtBase(N);
+            skirtEarth.SetFloat("_SkirtBase", baseY);
+            var sb = new Bounds(Vector3.up * ((sim.Relief * VEX + baseY) * .5f), new Vector3(N + 2, sim.Relief * VEX - baseY + 40, N + 2));
             Graphics.RenderMesh(new RenderParams(skirtEarth) { worldBounds = sb, shadowCastingMode = ShadowCastingMode.Off }, skirtMesh, 0, Matrix4x4.identity);
             Graphics.RenderMesh(new RenderParams(skirtWater) { worldBounds = sb, shadowCastingMode = ShadowCastingMode.Off }, skirtMesh, 0, Matrix4x4.identity);
 
             DrawRain(cam);
             if (drawClouds) DrawClouds(cam);
+            DrawBackdrop();
         }
+
+        // Pale gallery mist behind the world: warm at the bottom, cooler and lighter above, a soft pool of
+        // light behind the middle. It dims a touch under heavy cloud and leans cool in winter, warm in summer.
+        void DrawBackdrop()
+        {
+            if (!backdropMat) return;
+            var cl = sim.Climate;
+            float light = cl != null ? Mathf.Lerp(.9f, 1f, cl.light) : 1;
+            float warm = cl != null ? Mathf.Clamp((cl.temp - 8f) / 20f, -1, 1) : 0;   // -1 deep winter, +1 high summer
+            var top = new Color(.905f - .010f * warm, .912f - .004f * warm, .915f + .012f * -warm) * light;
+            var bottom = new Color(.800f + .012f * warm, .786f + .004f * warm, .760f - .010f * warm) * light;
+            var glow = new Color(.965f, .955f, .935f, .55f);
+            backdropMat.SetColor("_BackTop", top); backdropMat.SetColor("_BackBottom", bottom);
+            backdropMat.SetColor("_BackGlow", glow * new Color(light, light, light, 1));
+            backdropMat.SetFloat("_BackTime", Time.unscaledTime);
+            Graphics.RenderPrimitives(new RenderParams(backdropMat) { worldBounds = new Bounds(Vector3.zero, Vector3.one * 1e6f), shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false }, MeshTopology.Triangles, 3);
+        }
+        Material backdropMat;
 
         static void DrawTrees(Material mat, MaterialPropertyBlock props, GraphicsBuffer list, Mesh mesh, GraphicsBuffer args, Bounds wb)
         {

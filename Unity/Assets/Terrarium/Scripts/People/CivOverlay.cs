@@ -20,6 +20,7 @@ namespace Terrarium
                     showCommerce = true, showFever = true, showFaith = true, showCards = true;
         public int colourBy;   // the land tinted by 0 people, 1 faith, 2 age (technology), 3 not at all
         public System.Action<Tribe> onProfile;   // "Profile" on a people's card
+        [System.NonSerialized] public float maxBottom;   // the interface keeps the cards clear of the map key and the layers panel
         public Rect PanelRect => visible && showCards && life && life.Ready ? panelRect : default;
         bool wasVisible, cloudsBefore = true; int shownColour = -1;
 
@@ -313,15 +314,14 @@ namespace Terrarium
         void Styles()
         {
             if (nameTag != null) return;
-            Font f = Font.CreateDynamicFontFromOSFont(new[] { "Segoe UI", "Segoe UI Variable Text", "Helvetica Neue", "Arial" }, 14);
-            nameTag = new GUIStyle { font = f, fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter, normal = { textColor = Ink } };
-            tagSmall = new GUIStyle(nameTag) { fontSize = 10, fontStyle = FontStyle.Normal, normal = { textColor = Quiet } };
+            Font f = TerrariumUI.UiFont(1), fm = TerrariumUI.UiFont(2);
+            nameTag = new GUIStyle { font = fm, fontSize = 12, alignment = TextAnchor.UpperCenter, normal = { textColor = Ink } };
+            tagSmall = new GUIStyle(nameTag) { font = f, fontSize = 10, normal = { textColor = Quiet } };
             relWord = new GUIStyle(nameTag) { fontSize = 11, alignment = TextAnchor.MiddleCenter };
-            cardHead = new GUIStyle { font = f, fontSize = 13, fontStyle = FontStyle.Bold, normal = { textColor = Color.white } };
-            cardText = new GUIStyle { font = f, fontSize = 11, wordWrap = true, normal = { textColor = Quiet } };
-            linkBtn = new GUIStyle(cardText) { fontSize = 11, alignment = TextAnchor.MiddleRight, wordWrap = false, normal = { textColor = new Color(.62f, .90f, .92f) }, hover = { textColor = Color.white } };
-            box = new GUIStyle { border = new RectOffset(10, 10, 10, 10) };
-            box.normal.background = Solid(new Color(.055f, .07f, .085f, .82f));
+            cardHead = new GUIStyle { font = fm, fontSize = 13, normal = { textColor = Color.white } };
+            cardText = new GUIStyle { font = f, fontSize = 11, wordWrap = true, normal = { textColor = new Color(.72f, .71f, .67f) } };
+            linkBtn = new GUIStyle(cardText) { fontSize = 11, alignment = TextAnchor.MiddleRight, wordWrap = false, normal = { textColor = new Color(.95f, .87f, .66f) }, hover = { textColor = Color.white } };
+            box = TerrariumUI.Glass();
         }
 
         Texture2D white;
@@ -400,11 +400,11 @@ namespace Terrarium
             if (!showCards) { panelRect = default; GUI.matrix = old; return; }
             float W = UnityEngine.Screen.width / s, pw = 340, lineH = 15;
             float ph = 30; foreach (var t in soc.tribes) ph += 26 + 30 + 32 + 18 + lineH * Mathf.Max(1, soc.tribes.Count - 1) + 6;
-            ph = Mathf.Min(ph + 34, H - 360);
-            panelRect = new Rect(W - pw - 14, 52, pw, ph);
+            ph = Mathf.Min(ph + 34, Mathf.Max(200, (maxBottom > 0 ? maxBottom : H - 220) - 150));
+            panelRect = new Rect(W - pw - 30, 150, pw, ph);
             GUI.Box(panelRect, GUIContent.none, box);
             GUILayout.BeginArea(new Rect(panelRect.x + 14, panelRect.y + 10, pw - 22, ph - 16));
-            GUILayout.Label("CIVILIZATIONS", new GUIStyle(cardHead) { fontSize = 11, normal = { textColor = new Color(.30f, .76f, .78f) } });
+            GUILayout.Label("C\u200A\u200AI\u200A\u200AV\u200A\u200AI\u200A\u200AL\u200A\u200AI\u200A\u200AZ\u200A\u200AA\u200A\u200AT\u200A\u200AI\u200A\u200AO\u200A\u200AN\u200A\u200AS", new GUIStyle(cardHead) { fontSize = 10, normal = { textColor = new Color(.80f, .78f, .72f) } });
             cardScroll = GUILayout.BeginScrollView(cardScroll, false, false, GUIStyle.none, GUIStyle.none);
             float cw = pw - 34;
             foreach (var t in soc.tribes)

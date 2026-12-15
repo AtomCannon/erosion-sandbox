@@ -20,16 +20,26 @@ namespace Terrarium
 
         void Timeline(float W, float H)
         {
+            float fa = Fade(1002, timelineOpen, .14f, .09f);
+            if (fa <= 0) return;
+            var oc = GUI.color; GUI.color = new Color(oc.r, oc.g, oc.b, oc.a * fa);
+            bool oe = GUI.enabled; if (!timelineOpen) GUI.enabled = false;
+            TimelineBody(W, H, fa);
+            GUI.enabled = oe; GUI.color = oc;
+        }
+
+        void TimelineBody(float W, float H, float fa)
+        {
             var hist = life ? life.History : null;
-            float tw = 860, th = Mathf.Min(640, H - BarSpace - 70);
-            var r = new Rect(W / 2 - tw / 2, H - BarSpace - th - 6, tw, th);
-            if (tab != 0) r.x = 14;   // keep clear of an open drawer
-            Cover(r);
+            float tw = 860, th = Mathf.Min(640, H - BarSpace - 110);
+            var r = new Rect(Mathf.Round(W / 2 - tw / 2), Mathf.Round(H - BarSpace - th - 16 + 12 * (1 - fa)), tw, th);
+            if (tab != 0) r.x = Mathf.Max(r.x, 84 + 540 + 16);   // keep clear of an open drawer
+            if (timelineOpen) Cover(r);
             GUILayout.BeginArea(r, solid);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Timeline", title);
+            GUILayout.Label(Caps("Timeline"), title);
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("×", GUILayout.Width(30))) timelineOpen = false;
+            if (CloseButton()) timelineOpen = false;
             GUILayout.EndHorizontal();
             if (hist == null || hist.years.Count == 0)
             {
