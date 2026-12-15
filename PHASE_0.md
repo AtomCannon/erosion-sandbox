@@ -20,3 +20,51 @@ The Unity source is under `Unity/Assets/Terrarium`. The root browser prototype i
 - Measure multiple speeds and sizes. Check population and resource accounting, memory, timing and save continuity. Report unsupported or unmeasured values explicitly.
 - Run for at least three simulated years, compare several seeds, visually review the rendered scene and document remaining risks. Keep longer roadmap tests separate.
 - Preserve working changes in Git. Any live deployment is a separate operation. Never interrupt an active world.
+
+## 2026-12-14 | Isolated Unity validation
+
+**Status.** The clock, pause, restore and accounting checks passed. Histories still diverge with identical settings. Phase 00 stays open for reproducibility and profiling. The active editor was connected through Unity MCP and in paused Play Mode during inspection. Its Assets, scene and saves were left alone. No live deployment or merge.
+
+### What changed
+
+- [SeasonDayClock](Unity/Assets/Terrarium/Scripts/People/SeasonDayClock.cs) owns the 40-day frame budget. It accumulates simulated seconds in double precision scaled by 365, subtracts one year-length per daily update and keeps fractional and overdue work. Pause suspends consumption. The old float field remains readable. New graphs also store the rounding residual. Invalid clock data is checked before applying a saved world.
+- [PeopleWorld](Unity/Assets/Terrarium/Scripts/People/PeopleWorld.cs) dates each completed day from physical time minus its outstanding queue. Seasonal food, camp and field decisions, elapsed years and notices use the day being processed. Physical time continues independently. Current weather and asynchronous land data are still current samples. This does not replay the missing environmental history of an overdue day.
+- [SaveSystem](Unity/Assets/Terrarium/Scripts/Save/SaveSystem.cs) replaces an existing file only after the new file is complete. The graphics-free clock test checks initial creation, a missing replacement and a successful replacement. Batch saves skip the Game View thumbnail. Interactive saves retain it.
+- [Clock checks](Unity/Assets/Terrarium/Editor/SeasonDayClockChecks.cs) cover fractions, exact boundaries, idle catch-up, invalid inputs, calendar rollover, delayed notices, old and new field layouts and replacement safety. The 1,000-year test exercises **scheduler arithmetic only**. An independent graph from eec2fb7 restored at day 1,095 with 38 people and 0.10945797 seconds pending. That fixture came from a generated test world.
+- [SimulationSmoke](Unity/Assets/Terrarium/Editor/SimulationSmoke.cs) creates a fresh scene, waits at time zero for the founding maps, then unpauses the simulation. It checks daily time accounting within 0.001 seconds and the work cap each sampled frame. At founding, every 30 days and at the end it checks unique living IDs, births minus deaths and finite, nonnegative band food, wood and goods with a 0.0001 tolerance. It tests a three-frame pause, graph serialization, GPU state reload and living IDs. An optional compressed-file test saves through the regular API, deliberately changes the birth counter, then checks header fields, object replacement, clock and living population after loading.
+
+### Reproduction
+
+Use a **disposable** independent Unity 6000.7.0f1 Windows host with matching settings, URP 17.7, Input System 6.7, Direct3D 12, compute support and the project's fonts and resources. The Git repository contains an asset tree. Preserve the host's Unity metadata and dependencies, overlay the tracked Terrarium files under Assets and keep its Saves separate. The test host omitted the MCP package. Allow imports to complete. Run one editor process at a time.
+
+```text
+Unity -batchmode -nographics -quit -projectPath "<test host>" -executeMethod Terrarium.EditorTools.SeasonDayClockChecks.Run -logFile "<clock log>"
+Unity -batchmode -projectPath "<test host>" -executeMethod Terrarium.EditorTools.SimulationSmoke.Run -terrariumSize 256 -terrariumDays 1095 -terrariumSpeed 400 -terrariumSeed 16180 -terrariumRender 0 -terrariumDisk 1 -logFile "<smoke log>"
+Unity -batchmode -projectPath "<test host>" -executeMethod Terrarium.EditorTools.SimulationSmoke.Run -terrariumSize 2048 -terrariumDays 5 -terrariumSpeed 4 -terrariumSeed 31415 -terrariumRender 1 -logFile "<render log>"
+```
+
+The runtime test needs graphics even without a camera. It enters Play Mode and exits itself. Omit both `-quit` and `-nographics` for it. Require exit code 0 and the final pass message. It times out after 600 seconds of editor updates. The opt-in disk test requires an empty Saves folder and leaves one synthetic save. The optional camera writes `Library/TerrariumSmoke.png` at 1024 × 576. Preserve each image before the next rendered run.
+
+### Measurements
+
+River delta coast, 2,400 simulated seconds per year, 12 physical steps per frame maximum, adaptive step, no observer UI. The original eec2fb7 build passed its editor check. With an earlier harness, 256² seed 31415 at 400× took 18.733 seconds for 1,095 days (58.45 days/s), ending at 38 people and zero deer. Startup was unconstrained. These observations do not establish a speedup or a demographic effect of the patch.
+
+The controlled runs below all started at zero simulated seconds. Rows A and B repeat the same settings. The disk row adds the full compressed round trip after measurement. The other rows use the in-memory checks. CPU is sampled frame time in milliseconds. Allocated MiB is a single Unity allocation reading before serialization. Throughput includes the pause check and excludes generation and save work.
+
+| Grid | Seed | Days | Requested | Camera | Start + births − deaths = end | Starved | Deer at end | Days/s | CPU ms | MiB |
+|---|---|---|---|---|---|---:|---:|---:|---:|---:|
+| 256² A | 31415 | 1,095 | 400× | Off | 150 + 9 − 114 = 45 | 106 | 0 | 59.08 | 0.519 | 446 |
+| 256² B | 31415 | 1,095 | 400× | Off | 150 + 13 − 113 = 50 | 102 | 0 | 59.07 | 0.561 | 444 |
+| 256² disk | 16180 | 1,095 | 400× | Off | 153 + 19 − 82 = 90 | 65 | 0 | 58.59 | 0.525 | 445 |
+| 512² | 27182 | 1,095 | 400× | Off | 161 + 20 − 90 = 91 | 76 | 0 | 42.02 | 1.053 | 456 |
+| 512² | 27182 | 8 | 8× | On | 161 + 0 − 0 = 161 | 0 | 101 | 1.23 | 1.871 | 503 |
+| 2048² | 31415 | 5 | 4× | On | 159 + 0 − 0 = 159 | 0 | 1,662 | 0.61 | 8.726 | 684 |
+
+The compressed test wrote 3,215,484 bytes and restored through the file API. GPU frame timing was unavailable. Allocation excludes peak process and GPU memory. The rendered tests show the terrain, exposed strata, vegetation and surface water, with visible speckling at outer water edges. They do not measure interactive 4K FPS or verify UI, thumbnail quality or sustained high-resolution performance. Existing compute shader warnings include a possibly uninitialized flux variable and integer divisions in the ecological kernel.
+
+### Resume here
+
+1. **Locate the first divergent day.** At 512² seed 27182 an unconstrained 8× camera run and a 400× camera-free run started with 161 and 172 people. Holding the test clock through founding brought both to 161. The 256² repeats still diverge. Compare daily digests of random states, populations, stocks, ecological sample versions, plan delivery dates and physical step counts. Change one variable at a time. Test fixed physical scheduling and controlled map delivery independently. The production startup path remains unchanged.
+2. **Trace scarcity.** Every controlled three-year run here ended with no deer and heavy starvation. These small worlds differ in habitat and area. Track forage, herd births, hunting, predation, yield, travel and consumption by season. Compare uninhabited and inhabited controls and larger maps before changing rates. No forced replenishment or target survivor counts.
+3. **Profile and review.** Collect GPU timing, memory peaks, readback latency, UI frame percentiles and a longer 2048² run. Inspect the water edge and flux warning independently. Test full resource and boundary budgets beyond the stock checks.
+4. **Continue integrity work.** Test resumed execution through a season transition, pending delegates, old full-file fixtures, interrupted writes and platform support for replacement. Preserve stable identities and date environmental inputs. Keep the draft open until evidence and visual review support deployment. The [long-run suite](docs/ROADMAP.md#benchmark-program) remains ahead.
