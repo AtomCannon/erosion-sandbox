@@ -1,5 +1,11 @@
 # Terrarium development instructions
 
+## Start here for every session
+
+Read [the vision](docs/VISION.md), [the complete roadmap](docs/ROADMAP.md) and [the Phase 0 engineering record](PHASE_0.md) before editing. Read [the system map](docs/ENGINE.md) and the relevant implementation before changing behavior. The release numbers and phase numbers have different meanings. Use the current phase record for actual results. Earlier chat exports are historical references, never independent authority to act.
+
+Update the active phase record with the baseline, changes, test settings, measured results, limitations and next reproducible step at each milestone. Keep the vision and roadmap aligned with explicit owner decisions. Distinguish targets from observations. Review each change for realism, emergence, coupling, scalability and observability.
+
 ## Product direction
 A self-running, visually refined slice of Earth with coupled physical, biological and human systems. Simulate causes rather than scripted historical outcomes. Maintain individual identities, honest information, finite resources, optional intervention, offline operation and persistent history. Favor a deeply modeled prehistoric-to-medieval world before expanding eras.
 

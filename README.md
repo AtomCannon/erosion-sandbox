@@ -1,4 +1,8 @@
-# Erosion sandbox
+# Terrarium
+
+An autonomous Earth and civilization simulator in Unity. Start with the [vision](docs/VISION.md), [development roadmap](docs/ROADMAP.md), [Phase 0 record](PHASE_0.md) and [engine map](docs/ENGINE.md). Contributors should read [AGENTS.md](AGENTS.md). The current Unity source is under [Unity/Assets/Terrarium](Unity/Assets/Terrarium).
+
+## Archived browser prototype
 
 A real-time isometric erosion sandbox that runs in the browser on WebGL2.
 
