@@ -25,6 +25,8 @@ namespace Terrarium
         public Society Society { get; private set; }
         public Structures Structures { get; private set; }
         public bool Ready { get; private set; }
+        public int CompletedDays => day;
+        public float PendingDaySeconds => dayAcc; // diagnostic: work still owed on the season clock
         Rng rng; float lastT; float dayAcc; int day; bool waiting;
 
         [StructLayout(LayoutKind.Sequential)] struct Agent { public Vector4 a, b; }
@@ -180,10 +182,10 @@ namespace Terrarium
             float dts = Mathf.Max(0, sim.SimTime - lastT); lastT = sim.SimTime;
             float dayLen = sim.Climate.yearLength / 365f;
             dayAcc += dts;
-            int guard = 0;
-            while (dayAcc >= dayLen && guard++ < 40)
+            int processed = 0;
+            while (processed < SeasonDayClock.MaxDaysPerFrame && SeasonDayClock.TryConsume(ref dayAcc, dayLen))
             {
-                dayAcc -= dayLen; day++;
+                processed++; day++;
                 float phase = sim.Climate.Phase;
                 Land.Day(phase, rng);
                 if (wildlife) Wild.Day(phase, Society, Chronicle);
@@ -200,7 +202,7 @@ namespace Terrarium
                 var d = Society.digs[0]; Society.digs.RemoveAt(0);
                 sim.Brush(d.mode, d.metres, d.mat, d.cell.x, d.cell.y, d.radius);
             }
-            if (guard >= 40) dayAcc = 0;   // far behind (huge speed): skip rather than stall the frame
+            // Leave all outstanding days in dayAcc for subsequent frames and save/load.
             float dayFrac = Mathf.Repeat(sim.SimTime / dayLen, 1f);
             if (wildlife) Wild.Move(dts, dayLen);
             if (people) Society.Animate(dayFrac, dts, dayLen);
