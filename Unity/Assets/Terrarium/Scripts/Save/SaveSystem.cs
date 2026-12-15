@@ -113,24 +113,28 @@ namespace Terrarium
         IEnumerator SaveRoutine(string name, bool auto)
         {
             Busy = true; Say("Saving…");
-            // a small picture for the list, without the interface
-            var ui = GetComponent<TerrariumUI>(); bool wasHidden = ui && ui.hidden; if (ui) ui.hidden = true;
-            yield return new WaitForEndOfFrame();
             byte[] thumb = null;
-            try
+            // A batch editor has no Game View or end-of-frame screenshot to wait for.
+            if (!Application.isBatchMode)
             {
-                var shot = ScreenCapture.CaptureScreenshotAsTexture();
-                var rt = RenderTexture.GetTemporary(320, 180, 0);
-                Graphics.Blit(shot, rt);
-                var prev = RenderTexture.active; RenderTexture.active = rt;
-                var small = new Texture2D(320, 180, TextureFormat.RGB24, false);
-                small.ReadPixels(new Rect(0, 0, 320, 180), 0, 0); small.Apply();
-                RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt);
-                thumb = small.EncodeToJPG(80);
-                Destroy(shot); Destroy(small);
+                // a small picture for the list, without the interface
+                var ui = GetComponent<TerrariumUI>(); bool wasHidden = ui && ui.hidden; if (ui) ui.hidden = true;
+                yield return new WaitForEndOfFrame();
+                try
+                {
+                    var shot = ScreenCapture.CaptureScreenshotAsTexture();
+                    var rt = RenderTexture.GetTemporary(320, 180, 0);
+                    Graphics.Blit(shot, rt);
+                    var prev = RenderTexture.active; RenderTexture.active = rt;
+                    var small = new Texture2D(320, 180, TextureFormat.RGB24, false);
+                    small.ReadPixels(new Rect(0, 0, 320, 180), 0, 0); small.Apply();
+                    RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt);
+                    thumb = small.EncodeToJPG(80);
+                    Destroy(shot); Destroy(small);
+                }
+                catch { }
+                if (ui) ui.hidden = wasHidden;
             }
-            catch { }
-            if (ui) ui.hidden = wasHidden;
 
             var soc = life.Society; int villages = 0, civs = 0;
             if (soc != null) { civs = soc.tribes.Count; foreach (var b in soc.AllBands) if (b.settled) villages++; }

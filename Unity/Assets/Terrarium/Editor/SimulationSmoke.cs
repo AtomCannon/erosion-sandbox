@@ -22,7 +22,9 @@ namespace Terrarium.EditorTools
         PeopleWorld life;
         double started, measured;
         int firstDay, firstFrame, lastFrame, errors;
-        bool sampling;
+        bool sampling, checkDisk;
+        string result;
+        System.Collections.IEnumerator diskCheck;
 
         static int Option(string key, int fallback, int min, int max)
         {
@@ -74,6 +76,9 @@ namespace Terrarium.EditorTools
                 if (!Mathf.IsPowerOfTwo(sim.size)) throw new ArgumentException("Size must be a power of two.");
                 sim.seed = Option("-terrariumSeed", 31415, 1, 999999);
                 sim.speed = Option("-terrariumSpeed", 100, 1, 400);
+                checkDisk = Option("-terrariumDisk", 0, 0, 1) == 1;
+                if (checkDisk && Directory.GetFileSystemEntries(SaveSystem.Folder).Length != 0)
+                    throw new InvalidOperationException("The disk test requires an empty Saves directory in a disposable host.");
                 sim.maxStepsPerFrame = 12;
                 // Hold physical time fixed until both asynchronous maps and the founders are ready.
                 sim.paused = true;
@@ -158,6 +163,11 @@ namespace Terrarium.EditorTools
                 double now = EditorApplication.timeSinceStartup;
                 if (errors > 0 || now - started > 600)
                     throw new InvalidOperationException($"Runtime errors={errors}, elapsed={now - started:F2}s.");
+                if (diskCheck != null)
+                {
+                    if (!diskCheck.MoveNext()) Success();
+                    return;
+                }
                 if (!life || !life.Ready || lastFrame == Time.frameCount) return;
                 lastFrame = Time.frameCount;
                 if (!sampling)
@@ -228,17 +238,52 @@ namespace Terrarium.EditorTools
                 if (errors > 0 || state.Position != state.Length || life.CompletedDays != root.day ||
                     life.PendingDaySeconds != root.dayAcc || !ids.SetEquals(Audit(life.Society)))
                     throw new InvalidOperationException("GPU and living-world restore failed.");
-                Debug.Log($"Terrarium smoke passed. size={sim.N} seed={sim.seed} days={days} speed={sim.speed} " +
+                result = $"Terrarium smoke passed. size={sim.N} seed={sim.seed} days={days} speed={sim.speed} " +
                     $"render={(bool)camera} startSeconds={firstTime:F3} initial={startingPopulation} births={life.Society.births} deaths={life.Society.deaths} " +
                     $"starved={life.Society.starved} cpuFrameMs={Average(cpuMs, cpuSamples)} gpuFrameMs={Average(gpuMs, gpuSamples)} " +
                     $"frames={Time.frameCount - firstFrame} seconds={elapsed:F3} days/s={days / elapsed:F2} " +
                     $"people={life.Society.Population} deer={life.Wild.Count(Species.Deer)} " +
-                    $"allocatedMiB={allocated / 1048576} graphBytes={graph.Length}");
-                EditorApplication.update -= Tick;
-                Application.logMessageReceived -= OnLog;
-                EditorApplication.Exit(0);
+                    $"allocatedMiB={allocated / 1048576} graphBytes={graph.Length}";
+                if (checkDisk) diskCheck = CheckDisk(ids);
+                else Success();
             }
             catch (Exception e) { Fail(e); }
+        }
+
+        System.Collections.IEnumerator CheckDisk(HashSet<int> ids)
+        {
+            var storage = sim.gameObject.AddComponent<SaveSystem>();
+            storage.autosave = false;
+            string name = "Smoke-" + Guid.NewGuid().ToString("N");
+            var before = life.Capture();
+            float seconds = sim.SimTime;
+            storage.Save(name);
+            while (storage.Busy) yield return null;
+            if (storage.saves.Count != 1) throw new InvalidOperationException("Save failed. " + storage.status);
+            var header = storage.saves[0];
+            if (header.name != name || header.seed != sim.seed || header.size != sim.N ||
+                header.people != ids.Count || header.bytes <= 0)
+                throw new InvalidOperationException("Disk header mismatch.");
+
+            // Ensure an accidental no-op load cannot pass by comparing the world to itself.
+            life.Society.births++;
+            storage.Load(header);
+            while (storage.Busy) yield return null;
+            var after = life.Capture();
+            if (ReferenceEquals(before.society, after.society) || sim.SimTime != seconds ||
+                before.day != after.day || before.dayAcc != after.dayAcc ||
+                before.dayAccCorrection != after.dayAccCorrection || !ids.SetEquals(Audit(after.society)))
+                throw new InvalidOperationException("Compressed save restore failed. " + storage.status);
+            result += $" diskBytes={header.bytes}";
+        }
+
+        void Success()
+        {
+            if (errors > 0) throw new InvalidOperationException("Errors during restore.");
+            Debug.Log(result);
+            EditorApplication.update -= Tick;
+            Application.logMessageReceived -= OnLog;
+            EditorApplication.Exit(0);
         }
     }
 }
