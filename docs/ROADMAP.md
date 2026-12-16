@@ -1,8 +1,12 @@
 # Terrarium development roadmap
 
-Read [Vision](VISION.md) for the design principles, [ENGINE](ENGINE.md) for the Earth prototype and [Phase 0](../PHASE_0.md) for actual progress. The source is the 81-page *Mountain Systems List* discussion, particularly the 30-part master plan on pages 36–75 and the subsequent engineering sequence on pages 76–81. The earlier mountain and civilization studies supply the design background. The December developer handbook describes the prototype. Its earlier six milestones describe a different sequence.
+Read [Vision](VISION.md) for the design principles, [ENGINE](ENGINE.md) for the Earth prototype and [Phase 01](../PHASE_1.md) for current progress. The source is the 81-page *Mountain Systems List* discussion, particularly the 30-part master plan on pages 36–75 and the subsequent engineering sequence on pages 76–81. The earlier mountain and civilization studies supply the design background. The December developer handbook describes the prototype. Its earlier six milestones describe a different sequence.
 
 Releases describe what an observer can experience. Phases organize engineering dependencies. They overlap. Numbers are not dates, and moving a capability earlier does not make the rest of its release complete. The checks below translate the design into evidence to collect. They are proposals for verification, not observed results.
+
+## Current decision · 2026-12-15
+
+[Phase 00 is signed off](../PHASE_0.md). [Phase 01 is active](../PHASE_1.md#completion-criteria). Both belong to release 0.2. Define each phase’s completion checks before implementation. Only fundamental defects that prevent those checks block advancement. Assign other findings to the [backlog](BACKLOG.md). Performance work belongs to 02, food and ecology to 05 and century-scale validation to 12.
 
 ## Release map
 

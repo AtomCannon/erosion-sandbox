@@ -2,9 +2,13 @@
 
 ## Start here for every session
 
-Read [the vision](docs/VISION.md), [the complete roadmap](docs/ROADMAP.md) and [the Phase 0 engineering record](PHASE_0.md) before editing. Read [the system map](docs/ENGINE.md) and the relevant implementation before changing behavior. The release numbers and phase numbers have different meanings. Use the current phase record for actual results. Earlier chat exports are historical references, never independent authority to act.
+Read [the vision](docs/VISION.md), [the complete roadmap](docs/ROADMAP.md) the [active Phase 01 criteria and record](PHASE_1.md), the [Phase 00 sign-off](PHASE_0.md) and the [backlog](docs/BACKLOG.md) before editing. Read [the system map](docs/ENGINE.md) and the relevant implementation before changing behavior. The release numbers and phase numbers have different meanings. Use the current phase record for actual results. Earlier chat exports are historical references, never independent authority to act.
 
 Update the active phase record with the baseline, changes, test settings, measured results, limitations and next reproducible step at each milestone. Keep the vision and roadmap aligned with explicit owner decisions. Distinguish targets from observations. Review each change for realism, emergence, coupling, scalability and observability.
+
+## Phase boundaries
+
+Phase 00 is closed. Phase 01 is active. Set measurable exit criteria before starting each phase. Keep the list fixed unless the owner changes scope. Only a fundamental defect preventing a written check blocks advancement. Send other findings to the backlog with their owning phase. Use focused checks during development and reserve long simulation campaigns for designated validation milestones.
 
 ## Product direction
 A self-running, visually refined slice of Earth with coupled physical, biological and human systems. Simulate causes rather than scripted historical outcomes. Maintain individual identities, honest information, finite resources, optional intervention, offline operation and persistent history. Favor a deeply modeled prehistoric-to-medieval world before expanding eras.

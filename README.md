@@ -1,6 +1,8 @@
 # Terrarium
 
-An autonomous Earth and civilization simulator in Unity. Start with the [vision](docs/VISION.md), [development roadmap](docs/ROADMAP.md), [Phase 0 record](PHASE_0.md) and [engine map](docs/ENGINE.md). Contributors should read [AGENTS.md](AGENTS.md). The current Unity source is under [Unity/Assets/Terrarium](Unity/Assets/Terrarium).
+An autonomous Earth and civilization simulator in Unity. Start with the [vision](docs/VISION.md), [development roadmap](docs/ROADMAP.md), [active Phase 01 criteria](PHASE_1.md), [backlog](docs/BACKLOG.md) and [engine map](docs/ENGINE.md). Contributors should read [AGENTS.md](AGENTS.md). The current Unity source is under [Unity/Assets/Terrarium](Unity/Assets/Terrarium).
+
+[Phase 00](PHASE_0.md) is closed. Phase 01 covers save compatibility, time and sample alignment, durable identity and dated events for release 0.2.
 
 ## Archived browser prototype
 

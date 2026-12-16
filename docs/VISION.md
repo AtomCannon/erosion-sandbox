@@ -4,7 +4,7 @@ A person can set initial conditions, hide the interface, leave for hours and com
 
 **The test of a mature world** is whether an observer can ask why a place looks this way, follow evidence across centuries and discover a history nobody wrote in advance.
 
-Read the [roadmap and success criteria](ROADMAP.md), the [current engine map](ENGINE.md) and the [engineering record](../PHASE_0.md) alongside this document. This describes the intended product. The engineering record distinguishes verified behavior from proposals.
+Read the [roadmap and success criteria](ROADMAP.md), the [current engine map](ENGINE.md) and the [active engineering record](../PHASE_1.md) alongside this document. This describes the intended product. The engineering record distinguishes verified behavior from proposals.
 
 ## A single causal world
 

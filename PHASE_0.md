@@ -1,6 +1,12 @@
 # Phase 00 | Simulation baseline and integrity
 
-**In progress.** Start with the [latest results](#coupled-validation-and-handoff) and [replay instructions](#reproducing-the-coupled-trials). The dated entries below preserve earlier experiments. Read [Vision](docs/VISION.md), [Roadmap](docs/ROADMAP.md) and the [Earth system map](docs/ENGINE.md). The release goal is 0.2, spanning phases 00 and 01.
+**Closed on 2026-12-15 · Signed off at `f1b3da0`.** Continue with [Phase 01](PHASE_1.md). The [backlog](docs/BACKLOG.md) assigns the remaining work. Earlier open-status notes below describe individual experiments and are superseded by this decision.
+
+## Sign-off
+
+The original [completion evidence](#completion-evidence) is satisfied. The isolated Unity baseline, scheduling and save tests, multiple speeds and grid sizes, rendered review and reproducible diagnostics are recorded below. Five final inhabited worlds covered 108 coupled world-years across three seeds. All passed the late wildlife screen at their tested endpoints. Four missed rations, three recorded low-energy deaths and one earlier wolf trend check failed at year 16. These remain visible in the [final results](#coupled-validation-and-handoff) and backlog.
+
+No more Phase 00 experiments are scheduled. Release 0.2 also requires Phase 01. This sign-off does not merge the draft or deploy to a player world. For reproduction see the [coupled trials](#reproducing-the-coupled-trials), [vision](docs/VISION.md), [roadmap](docs/ROADMAP.md) and [engine map](docs/ENGINE.md).
 
 ## Starting point
 
@@ -23,7 +29,7 @@ The Unity source is under `Unity/Assets/Terrarium`. The root browser prototype i
 
 ## 2026-12-14 | Isolated Unity validation
 
-**Initial findings.** The clock, pause, restore and accounting checks passed. Histories still diverge with identical settings. Phase 00 stays open for reproducibility and profiling. The active editor was connected through Unity MCP and in paused Play Mode during inspection. Its Assets, scene and saves were left alone. No live deployment or merge.
+**Initial findings.** The clock, pause, restore and accounting checks passed. Histories still diverge with identical settings. At this point reproducibility and profiling were still pending. The active editor was connected through Unity MCP and in paused Play Mode during inspection. Its Assets, scene and saves were left alone. No live deployment or merge.
 
 ### What changed
 
@@ -137,7 +143,7 @@ Two controls on the build immediately before the final farm-site and labor chang
 
 On 256² seed 31415 at 400× the first three years of the longer run matched the daily baseline byte for byte. At day 3,650 the population was 45 + 43 − 21 = 67. No low-energy deaths or unmet rations were recorded against 160,913.3 person-days of demand. Deer fell from 27 to 11, with 22 births, seven hunts, 31 other losses and no arrivals. The fingerprint was 9ACE11DD390421AA. The decline warrants a longer viability study.
 
-Keep Phase 00 open. Next compare several larger habitats with and without people and predators. Separate calf recruitment, crowding, low energy and other natural mortality. Record what happens to individual households before shortage, especially when farming begins. Test an occupied save branch across a season boundary using a disposable fixture. Measure readback latency, GPU costs, allocation peaks and visual motion at low speeds. Continue to protect user worlds and keep experimental changes isolated from the live host.
+The next experiments at this stage were to compare several larger habitats with and without people and predators. Separate calf recruitment, crowding, low energy and other natural mortality. Record what happens to individual households before shortage, especially when farming begins. Test an occupied save branch across a season boundary using a disposable fixture. Measure readback latency, GPU costs, allocation peaks and visual motion at low speeds. Continue to protect user worlds and keep experimental changes isolated from the live host.
 
 ## Continuation and scaling investigation
 
@@ -206,7 +212,7 @@ The clock suite, weather isolation, replacement safety, multi-block buffer check
 
 A second final-build pair at 512 seed 27182, 400x, 1,095 days with a day-730 disk reload matched all 1,096 observations (FA650DA89615AFBC). Both ended with 96 people, no deaths at low energy and 47 deer. Of 81 non-hunting losses, 38 were attributed to hunger and three to acute crowding.
 
-Keep Phase 00 open for pack viability, pre-harvest shortage and larger-world checkpoint and frame-time measurements. Repeat across more seeds and independent launches. The current paired tests exercise the real compressed load path in an existing process on one graphics backend. They do not certify cold-start replay, migrations between future builds or cross-device determinism.
+The following investigation covered pack viability, pre-harvest shortages and larger-world checkpoints. Repeat across more seeds and independent launches. The current paired tests exercise the real compressed load path in an existing process on one graphics backend. They do not certify cold-start replay, migrations between future builds or cross-device determinism.
 
 ## Predator and harvest investigation
 
@@ -286,7 +292,7 @@ The food and coexistence checks rejected the earlier 31415 shortage run and 2718
 
 ### Final ecology results and handoff
 
-**Phase 00 remains open.** The revised rules resolved the observed early pack loss and pre-harvest food deficits in these closed scenarios. All four century replays maintained both species. In the inhabited worlds deer continued to fall. An equilibrium under changing habitat and human pressure is still unconfirmed.
+**Historical handoff.** The revised rules resolved the observed early pack loss and pre-harvest food deficits in these closed scenarios. All four century replays maintained both species. In the inhabited worlds deer continued to fall. An equilibrium under changing habitat and human pressure is still unconfirmed.
 
 All three final inhabited runs used the river delta at 400x with no camera, closed borders, ordinary human activity, evolving physical conditions and 100 years of separate habitat replay. All passed the daily accounting checks with zero unmet rations, low-energy human deaths, wolf starvation deaths or arrivals. The daily deer minimum was the ending count in every row.
 
@@ -421,4 +427,4 @@ The 22-year seed 31415 run matched all 5,841 observations from the earlier 2048�
 
 Measured rates were 7.83–8.81 days per second for the final 1024² tests and 2.71–4.67 for 2048². Test processes overlapped for part of these runs, so these values are useful for scheduling and unsuitable for attributing speed changes to the code. The isolated editor compiled cleanly and passed the clock checks. The final five runs passed demographic, food stock, daily clock, graph round-trip, empty habitat, calving and physical restore checks. The seven Python regression tests passed. No live player world was loaded, changed or deployed.
 
-**Phase 00 remains open.** Four final worlds missed rations and three had human deaths at low energy. Do not infer human food security from stable wildlife. Next trace the crop failures and food transfers around the two severe episodes in the [food and hunting record](#coupled-food-and-hunting-pressure). Compare the harvest calendar to local field growth, temperature, snow and labor. Keep the failed 16-year wolf check as a short-window sensitivity case. Extend seed 27182 past the year-15 crop shock at 2048² and test different landscape types before generalizing beyond the river delta. Keep the initial decline, finite stocks, genuine starvation, human hunting and closed-border controls visible in future comparisons.
+**Historical handoff.** Four final worlds missed rations and three had human deaths at low energy. Do not infer human food security from stable wildlife. Next trace the crop failures and food transfers around the two severe episodes in the [food and hunting record](#coupled-food-and-hunting-pressure). Compare the harvest calendar to local field growth, temperature, snow and labor. Keep the failed 16-year wolf check as a short-window sensitivity case. Extend seed 27182 past the year-15 crop shock at 2048² and test different landscape types before generalizing beyond the river delta. Keep the initial decline, finite stocks, genuine starvation, human hunting and closed-border controls visible in future comparisons.
