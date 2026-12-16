@@ -71,6 +71,7 @@ namespace Terrarium
 
         public SaveRoot Capture()
         {
+            sim.FinishReadbacks();
             var root = new SaveRoot
             {
                 climate = sim.Climate, land = Land, wild = Wild, society = Society, structures = Structures,
@@ -91,9 +92,9 @@ namespace Terrarium
             Stats.Clear(); if (s.stats != null) Stats.AddRange(s.stats);
             History = s.history ?? new History();
             people = s.people; wildlife = s.wildlife; tribeCount = s.tribeCount; farmingTribes = s.farmingTribes;
-            Land.version = -1;            // take the next summaries the engine makes
+            if (!sim.ExactRestore) Land.version = -1;            // take the next summaries the engine makes
             Structures.Flush();
-            planAsked = AskPlan();
+            planAsked = (sim.ExactRestore && Structures.plan != null) || AskPlan();
             waiting = false; Ready = true; lastT = sim.SimTime;
         }
 

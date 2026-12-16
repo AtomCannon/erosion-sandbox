@@ -22,8 +22,10 @@ namespace Terrarium.EditorTools
         PeopleWorld life;
         double started, measured;
         int firstDay, firstFrame, lastFrame, errors;
-        bool sampling, checkDisk;
-        int traced = -1, initialDeer;
+        bool sampling, checkDisk, resuming, provisioning;
+        int resumeDay;
+        double pausedAt;
+        int traced = -1, initialDeer, initialWolves;
         ulong history = 14695981039346656037UL;
         StreamWriter trace;
         string expectedHistory;
@@ -80,8 +82,11 @@ namespace Terrarium.EditorTools
                 if (!Mathf.IsPowerOfTwo(sim.size)) throw new ArgumentException("Size must be a power of two.");
                 sim.seed = Option("-terrariumSeed", 31415, 1, 999999);
                 sim.speed = Option("-terrariumSpeed", 100, 1, 400);
+                provisioning = Option("-terrariumProvisioning", 0, 0, 1) == 1;
                 checkDisk = Option("-terrariumDisk", 0, 0, 1) == 1;
-                if (checkDisk && Directory.GetFileSystemEntries(SaveSystem.Folder).Length != 0)
+                resumeDay = Option("-terrariumResumeDay", 0, 0, daysRequested - 1);
+                if (resumeDay > 0 && checkDisk) throw new ArgumentException("Choose a mid-run or final disk check.");
+                if ((checkDisk || resumeDay > 0) && Directory.GetFileSystemEntries(SaveSystem.Folder).Length != 0)
                     throw new InvalidOperationException("The disk test requires an empty Saves directory in a disposable host.");
                 sim.maxStepsPerFrame = 12;
                 // Hold physical time fixed until both asynchronous maps and the founders are ready.
@@ -93,7 +98,7 @@ namespace Terrarium.EditorTools
                 int expected = Array.IndexOf(args, "-terrariumExpect");
                 if (expected >= 0) expectedHistory = args[expected + 1];
                 trace = new StreamWriter("Library/TerrariumDays.csv");
-                trace.WriteLine("day,history,time,eco,plan,societyRng,wildRng,temp,people,deer,wolves,born,hunted,predated,lost,arrived,gather,fish,meat,grain,need,shortfall,spoilage");
+                trace.WriteLine("day,history,time,eco,plan,societyRng,wildRng,temp,people,deer,wolves,born,hunted,predated,lost,arrived,gather,fish,meat,grain,need,shortfall,spoilage,hungerLoss,crowdLoss,wolfBorn,wolfLost,wolfArrived,starved");
                 if (Option("-terrariumRender", 0, 0, 1) == 1)
                 {
                     var rig = new GameObject("Smoke camera");
@@ -183,14 +188,22 @@ namespace Terrarium.EditorTools
             traced = day;
             var s = life.Society;
             var w = life.Wild;
-            int deer = w.Count(Species.Deer), wolves = w.Count(Species.Wolf);
             if (day == 0)
             {
-                initialDeer = deer;
+                w.closedBorders = Option("-terrariumClosed", 0, 0, 1) != 0;
+                w.excludeWolves = Option("-terrariumWolves", 1, 0, 1) == 0;
+                if (w.excludeWolves) w.herds.RemoveAll(h => h.species == Species.Wolf);
+                initialWolves = w.Count(Species.Wolf);
+                initialDeer = w.Count(Species.Deer);
                 Debug.Log($"Founding wild potential={life.Land.AnnualWildFood():F1} person-days/year fit={life.fitFoundersToLand}");
             }
+            int deer = w.Count(Species.Deer), wolves = w.Count(Species.Wolf);
             if (initialDeer + w.deerBorn + w.deerArrived - w.deerHunted - w.deerPredated - w.deerLost != deer)
                 throw new InvalidOperationException("Deer ledger mismatch on day " + day);
+            if (initialWolves + w.wolfBorn + w.wolfArrived - w.wolfLost != wolves ||
+                (w.closedBorders && w.deerArrived + w.wolfArrived != 0) ||
+                (w.excludeWolves && wolves != 0) || w.deerHungry + w.deerCrowded > w.deerLost)
+                throw new InvalidOperationException("Wildlife ledger mismatch on day " + day);
             // Stable ordered fingerprint of sampled outcomes. Excludes real time, visuals and frame counters.
             void Mix(int v) => history = unchecked((history ^ (uint)v) * 1099511628211UL);
             void Number(float v) => Mix(BitConverter.SingleToInt32Bits(v));
@@ -210,10 +223,23 @@ namespace Terrarium.EditorTools
                     foreach (var f in b.fields) area += f.Ha;
                     Debug.Log($"Band audit d={day} tribe={b.tribe.id} settled={b.settled} people={b.Count} ha={area:F1} stores={b.food:F1}");
                 }
+                if (provisioning && day % 30 == 0)
+                {
+                    float need = 0, fallow = 0, crop = 0;
+                    int low = 0;
+                    foreach (var f in b.fields)
+                    {
+                        if (f.stage == FieldStage.Fallow) fallow += f.Ha;
+                        if (f.stage == FieldStage.Growing || f.stage == FieldStage.Ripe) crop += f.Ha;
+                    }
+                    foreach (var p in b.People()) { need += p.Need; if (p.energy < .3f) low++; }
+                    float cover = need > 0 ? b.food / need : 0;
+                    Debug.Log(FormattableString.Invariant($"Provision d={day} tribe={b.tribe.id} residents={b.Count} low={low} daysStored={cover:F1} cropHa={crop:F2} fallowHa={fallow:F2}"));
+                }
                 Number(b.food); Number(b.wood); Number(b.camp.x); Number(b.camp.y);
                 foreach (var p in b.People()) { Mix(p.id); Number(p.health); Number(p.energy); Mix((int)p.work); }
             }
-            trace.WriteLine(FormattableString.Invariant($"{day},{history:X16},{sim.SimTime:R},{life.Land.version},{life.Structures.planVersion},{s.RandomState},{w.RandomState},{sim.Climate.temp:R},{s.Population},{deer},{wolves},{w.deerBorn},{w.deerHunted},{w.deerPredated},{w.deerLost},{w.deerArrived},{s.gatheredFood:F1},{s.fishFood:F1},{s.gameFood:F1},{s.grainFood:F1},{s.requiredFood:F1},{s.missingFood:F1},{s.spoilage:F1}"));
+            trace.WriteLine(FormattableString.Invariant($"{day},{history:X16},{sim.SimTime:R},{life.Land.version},{life.Structures.planVersion},{s.RandomState},{w.RandomState},{sim.Climate.temp:R},{s.Population},{deer},{wolves},{w.deerBorn},{w.deerHunted},{w.deerPredated},{w.deerLost},{w.deerArrived},{s.gatheredFood:F1},{s.fishFood:F1},{s.gameFood:F1},{s.grainFood:F1},{s.requiredFood:F1},{s.missingFood:F1},{s.spoilage:F1},{w.deerHungry},{w.deerCrowded},{w.wolfBorn},{w.wolfLost},{w.wolfArrived},{s.starved}"));
         }
 
         void Tick()
@@ -225,7 +251,15 @@ namespace Terrarium.EditorTools
                     throw new InvalidOperationException($"Runtime errors={errors}, elapsed={now - started:F2}s.");
                 if (diskCheck != null)
                 {
-                    if (!diskCheck.MoveNext()) Success();
+                    if (!diskCheck.MoveNext())
+                    {
+                        diskCheck = null;
+                        if (!resuming) { Success(); return; }
+                        Debug.Log($"Continued from disk on day {life.CompletedDays}. IO seconds={now - pausedAt:F3}");
+                        measured += now - pausedAt;
+                        resuming = false;
+                        sim.paused = false;
+                    }
                     return;
                 }
                 if (!life || !life.Ready || lastFrame == Time.frameCount) return;
@@ -265,6 +299,14 @@ namespace Terrarium.EditorTools
                         if (timing[0].gpuFrameTime > 0) { gpuMs += timing[0].gpuFrameTime; gpuSamples++; }
                     }
                 }
+                if (resumeDay > 0 && days == resumeDay)
+                {
+                    resumeDay = 0;
+                    resuming = sim.paused = true;
+                    pausedAt = now;
+                    diskCheck = CheckDisk(Audit(life.Society));
+                    return;
+                }
                 if (days < daysRequested) return;
                 if (pausedFrame == 0)
                 {
@@ -294,12 +336,12 @@ namespace Terrarium.EditorTools
                     copy.wild.RandomState != root.wild.RandomState || copy.society.RandomState != root.society.RandomState ||
                     copy.dayAccCorrection != root.dayAccCorrection || !ids.SetEquals(Audit(copy.society)))
                     throw new InvalidOperationException("Graph round trip failed. " + report);
-                using var state = new MemoryStream();
+                using var state = new SnapshotBuffer();
                 sim.SaveState(new BinaryWriter(state));
-                state.Position = 0;
+                state.Rewind();
                 var reader = new BinaryReader(state);
-                var (size, scenario, seed) = TerrariumSim.PeekState(reader);
-                sim.LoadState(reader, size, scenario, seed);
+                var (size, scenario, seed, version) = TerrariumSim.PeekState(reader);
+                sim.LoadState(reader, size, scenario, seed, version);
                 life.Restore(copy);
                 if (errors > 0 || state.Position != state.Length || life.CompletedDays != root.day ||
                     life.PendingDaySeconds != root.dayAcc || !ids.SetEquals(Audit(life.Society)))
@@ -316,12 +358,25 @@ namespace Terrarium.EditorTools
             catch (Exception e) { Fail(e); }
         }
 
+        string StateDigest()
+        {
+            using var hash = System.Security.Cryptography.SHA256.Create();
+            using var stream = new System.Security.Cryptography.CryptoStream(
+                Stream.Null, hash, System.Security.Cryptography.CryptoStreamMode.Write);
+            using var writer = new BinaryWriter(stream);
+            sim.SaveState(writer);
+            writer.Flush();
+            stream.FlushFinalBlock();
+            return BitConverter.ToString(hash.Hash);
+        }
+
         System.Collections.IEnumerator CheckDisk(HashSet<int> ids)
         {
             var storage = sim.gameObject.AddComponent<SaveSystem>();
             storage.autosave = false;
             string name = "Smoke-" + Guid.NewGuid().ToString("N");
             var before = life.Capture();
+            string digest = StateDigest();
             float seconds = sim.SimTime;
             storage.Save(name);
             while (storage.Busy) yield return null;
@@ -340,7 +395,9 @@ namespace Terrarium.EditorTools
                 before.day != after.day || before.dayAcc != after.dayAcc ||
                 before.dayAccCorrection != after.dayAccCorrection || !ids.SetEquals(Audit(after.society)))
                 throw new InvalidOperationException("Compressed save restore failed. " + storage.status);
-            result += $" diskBytes={header.bytes}";
+            if (digest != StateDigest())
+                throw new InvalidOperationException("Physical snapshot differs after disk restore.");
+            if (!resuming) result += $" diskBytes={header.bytes}";
         }
 
         void Success()

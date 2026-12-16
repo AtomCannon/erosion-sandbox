@@ -89,10 +89,14 @@ namespace Terrarium
             return true;
         }
 
+        [System.NonSerialized] Queue<int> waterQueue;
+
         // breadth-first distance to open water, in blocks (capped at 40)
         void WaterDistance()
         {
-            int n = G * G; var q = new Queue<int>();
+            int n = G * G;
+            var q = waterQueue ??= new Queue<int>(n);
+            q.Clear();
             for (int i = 0; i < n; i++) { waterDist[i] = IsShallowWater(i) ? 0 : 99; if (waterDist[i] == 0) q.Enqueue(i); }
             while (q.Count > 0)
             {

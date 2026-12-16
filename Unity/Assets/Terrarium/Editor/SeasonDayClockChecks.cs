@@ -83,6 +83,17 @@ namespace Terrarium.EditorTools
             catch (InvalidDataException) { }
             CheckWeather();
             CheckReplacement();
+            using var snapshot = new SnapshotBuffer();
+            byte[] source = new byte[5 * 1024 * 1024 + 13];
+            new System.Random(701).NextBytes(source);
+            snapshot.WriteByte(42);
+            snapshot.Write(source, 0, source.Length);
+            snapshot.Rewind();
+            Require(snapshot.ReadByte() == 42, "Snapshot prefix mismatch.");
+            var target = new byte[source.Length];
+            Require(snapshot.Read(target, 0, target.Length) == target.Length && snapshot.ReadByte() == -1,
+                "Snapshot boundary mismatch.");
+            Require(System.Linq.Enumerable.SequenceEqual(source, target), "Snapshot block corruption.");
             Debug.Log("Terrarium season-day clock, calendar, graph and save replacement checks passed.");
         }
 

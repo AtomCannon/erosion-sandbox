@@ -130,6 +130,26 @@ namespace Terrarium
             return false;
         }
 
+        // HashSet holes are lost on graph restore. Later insertions can change which
+        // cells get scarce labour or which cell receives each random decay draw.
+        [System.NonSerialized] List<int> orderedCells;
+
+        List<int> OrderedCells(HashSet<int> cells, bool busiestFirst)
+        {
+            var result = orderedCells ??= new List<int>();
+            result.Clear();
+            result.AddRange(cells);
+            if (busiestFirst) result.Sort(CompareWear);
+            else result.Sort();
+            return result;
+        }
+
+        int CompareWear(int a, int b)
+        {
+            int byWear = st.wear[b].CompareTo(st.wear[a]);
+            return byWear != 0 ? byWear : a.CompareTo(b);
+        }
+
         // ---------------------------------------------------------------- roads
         /// <summary>Monthly for a settled village: spare hands gravel the busiest tracks near it, and a people
         /// who dress stone pave the ones in town. A road is only made where people already walk.</summary>
@@ -142,7 +162,7 @@ namespace Terrarium
             float reach = 2000f / TerrariumSim.CellSize, town = VillageRadius(b);
             bool masons = (t.techs & Tech.Masonry) != 0;
             var done = new List<int>();
-            foreach (int i in beaten)
+            foreach (int i in OrderedCells(beaten, true))
             {
                 if (budget <= 0) break;
                 var p = st.Pos(i); float d = (p - b.camp).magnitude;
@@ -179,7 +199,7 @@ namespace Terrarium
             }
             // in town, old gravel is paved once the people can dress stone
             if (masons && budget > 0)
-                foreach (int i in roads)
+                foreach (int i in OrderedCells(roads, true))
                 {
                     if (budget <= 0) break;
                     if (st.kind[i] != (byte)Ground.Road || (st.Pos(i) - b.camp).magnitude > town * 1.2f || st.wear[i] < 40) continue;
@@ -192,7 +212,7 @@ namespace Terrarium
         {
             if (roads.Count == 0) return;
             var gone = new List<int>();
-            foreach (int i in roads)
+            foreach (int i in OrderedCells(roads, false))
             {
                 if (st.wear[i] > 2) continue;
                 bool paved = st.kind[i] == (byte)Ground.Paved;

@@ -16,7 +16,7 @@ A real landscape works on time scales from seconds (a flood wave) to millennia (
 
 Glaciers use the landscape clock capped at 20x, because ice flow needs short steps to stay stable.
 
-The water clock uses fixed 0.15 s simulation steps. The frame budget controls how many run. Each step updates weather, water, derived maps, atmosphere and motion in a stable order. Slow processes run about twice per simulated second. Physical time waits for the initial maps and founding, pending map requests and daily decisions. Under load the achieved speed can fall. At 1× only about 6.7 distinct physical states are available each second. Smooth observation at that speed will need presentation interpolation.
+The water clock uses fixed 0.15 s simulation steps. The frame budget controls how many run. Each step updates weather, water, derived maps, atmosphere and motion in a stable order. Slow processes run about twice per simulated second. Physical time waits for the initial maps and founding, pending ecology and planning requests and daily decisions. Air readback can overlap independent ticks up to the next sample or potential lightning lookup. A single GPU pass now writes both physical heights and the atmosphere and display map. Only the display surface tapers glacier margins. Under load the achieved speed can fall. At 1× only about 6.7 distinct physical states are available each second. Smooth observation at that speed will need presentation interpolation.
 
 Ecology and air samples now follow simulation time. New components default to 6 s for ecology and 2 s for air. The ecology interval is serialized, so older scenes can retain a different value. Record it when comparing runs. Clock checks and the daily history comparison are described in the [Phase 0 record](../PHASE_0.md).
 
@@ -177,3 +177,9 @@ All systems share the same grids every step, so the brief's feedback loops run i
 - Glacial retreat exposes moraine, which dams a lake, which can burst in an outburst flood.
 
 The hover readout names the zone at any point from what the simulation grew there: nival, scree and talus, alpine tundra, treeline ecotone, subalpine or montane conifer forest, broadleaf forest, riparian woodland, wetland, peat bog, lake, glacier, burn scar. Nothing tells the simulation where any zone belongs.
+
+## Checkpoint state
+
+The v2 engine payload preserves native texture values, including flow, the current atmosphere, microclimate and structures. The latest air and ecology observations are saved separately because they can lag their source. The graph preserves the living world's land and planning versions, food and wildlife counters, clocks, unfinished work and random streams. Settle pending readbacks before graph capture. On resume rebuild bedrock from the seed and regenerate derived heights, then restore the graph and upload field data. Resuming must not advance a day or force a new environmental sample.
+
+Older v1 engine payloads reconstruct missing flux, atmosphere, microclimate and samples. They cannot recover precision already lost. The container header version and engine payload version are independent. The version check protects the new reader. Keep older software away from new saves because the old loader ignored the engine version. See [continuation tests](../PHASE_0.md#continuation-and-scaling-investigation).

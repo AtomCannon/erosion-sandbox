@@ -1,6 +1,6 @@
 # Phase 00 | Simulation baseline and integrity
 
-**In progress.** Start with the [latest results and replay instructions](#current-validation-and-handoff). The dated entries below preserve earlier experiments. Read [Vision](docs/VISION.md), [Roadmap](docs/ROADMAP.md) and the [Earth system map](docs/ENGINE.md). The release goal is 0.2, spanning phases 00 and 01.
+**In progress.** Start with the [latest results](#continuation-and-scaling-investigation) and [replay instructions](#current-validation-and-handoff). The dated entries below preserve earlier experiments. Read [Vision](docs/VISION.md), [Roadmap](docs/ROADMAP.md) and the [Earth system map](docs/ENGINE.md). The release goal is 0.2, spanning phases 00 and 01.
 
 ## Starting point
 
@@ -84,7 +84,7 @@ In the inhabited baseline, 27 founders plus one calf were lost to 23 human hunts
 ### Physical time and resource accounting | 2026-12-15
 
 - Each 0.15 s tick advances the weather stream, physics, derived maps, atmosphere and motion. Only the number of ticks requested depends on the frame. An accumulator in double precision feeds the existing seconds interface. The engine stops the batch at day boundaries and waits for founding and scheduled map requests. Ecology version advances after all five maps and the ice observation complete. Map requests carry a generation check to prevent callbacks from a previous world affecting a new one. Atmosphere and ice sampling now use physical time. Weather draws have their own saved stream. Old saves without it begin a fresh weather sequence from the world seed.
-- Daily traces record sampled state, not every GPU cell. The cumulative 64-bit fingerprint covers days, random streams, map versions, weather temperature, herd positions and energy, deer flows, food flows, births and deaths, band locations and stores, and individual IDs, work, health and energy. The runner checks deer balance every day and finite, nonnegative fish, forage and plant stocks at the regular audit. All counters for food and deer are diagnostic and reset on restore.
+- Daily traces record sampled state, not every GPU cell. The cumulative 64-bit fingerprint covers days, random streams, map versions, weather temperature, herd positions and energy, deer flows, food flows, births and deaths, band locations and stores, and individual IDs, work, health and energy. The runner checks deer balance every day and finite, nonnegative fish, forage and plant stocks at the regular audit. At this milestone the food and deer counters reset on restore. The continuation work below preserves them.
 - The new default **changes the founding population**, never culls an existing world. Preserve the requested tribes. Give each a separate second site only where the search succeeds. Estimate forager families from the seasonal integral of plant regrowth and potential fish production shared across foraging tribes, allowing one season of storage loss and 3.25 adult rations per household per day. Retain at least one family. This is an initial-condition estimate, not a carrying capacity enforced during play. The original two-band placement is available with `-terrariumCrowded 1`.
 - Adequately provisioned farmers leave wild food unharvested. Gatherers and fishers account for other workers' planned take. Hungry camps ask for help earlier. Donors reserve food for their own future needs, considering planted fields, time to harvest and storage loss. The transfer debits the donor. Trade no longer credits both bands with imaginary calories. Unsettled groups can spend surplus wood on drying stores above seven days. The current assumed cost is one hearth-day per 1,000 ration-days tended each day, using the existing winter retention rate. These are simulation assumptions for calibration.
 - A young worker at the end of a list could prevent every eligible adult from clearing land or crafting. Work allocation now searches for an eligible adult. A new village prioritizes its first field and defers construction under food pressure. It can still lose crops or abandon a site. Small maps can support fewer resident wolf packs because the existing area rule no longer forces at least one. Existing open-boundary immigration is recorded separately from births.
@@ -129,7 +129,7 @@ The 512² shortage accrued on 19 days from day 440 to 471, about 0.104% of all r
 
 The final 256² seed 31415 comparison matched all 1,096 observations byte for byte across 400× camera-free and 180× rendered runs. The cumulative fingerprint was 47753924757E36BA. The CSV SHA-256 was ae74f96acc5e1d0a3c22b398f1600920b772d05c769922d204372198e5931c0e. The recorded rates were 50.00 and 26.74 simulation days/s respectively. The camera-free 512² run reached 26.17 days/s. Runtime now pays for fixed tick ordering and more frequent readbacks. Measure the cost against matched starts before optimizing. The render still shows speckling near the outer water edge.
 
-Clock and calendar checks, the weather isolation test, graph checks, replacement safety, the earlier 1,095-day graph and a new 3,145,409-byte compressed save passed. The comparison utility rejected an altered deer balance and a truncated interval. Exact continuation after loading a compressed save is unproven. Half precision layers, reset atmospheric state and transient scheduling state remain relevant. Cross-platform and cross-GPU bit identity are also unproven.
+Clock and calendar checks, the weather isolation test, graph checks, replacement safety, the earlier 1,095-day graph and a new 3,145,409-byte compressed save passed. The comparison utility rejected an altered deer balance and a truncated interval. At this milestone exact continuation after loading a compressed save was unproven. Half precision layers, reset atmospheric state and transient scheduling state remain relevant. Cross-platform and cross-GPU bit identity are also unproven.
 
 Two controls on the build immediately before the final farm-site and labor changes provide context. A 256² no-human run kept 21 deer through three years with six births and 12 other losses. A 1024² run with resident wolves had 172 + 8 − 4 = 176 people after one year with no observed low-energy deaths. Its deer balance was 416 + 69 births − 3 hunts − 59 wolf kills − 42 other losses = 381. The pack itself had disappeared by day 365. Recheck predator viability over larger habitats and more seeds.
 
@@ -138,3 +138,72 @@ Two controls on the build immediately before the final farm-site and labor chang
 On 256² seed 31415 at 400× the first three years of the longer run matched the daily baseline byte for byte. At day 3,650 the population was 45 + 43 − 21 = 67. No low-energy deaths or unmet rations were recorded against 160,913.3 person-days of demand. Deer fell from 27 to 11, with 22 births, seven hunts, 31 other losses and no arrivals. The fingerprint was 9ACE11DD390421AA. The decline warrants a longer viability study.
 
 Keep Phase 00 open. Next compare several larger habitats with and without people and predators. Separate calf recruitment, crowding, low energy and other natural mortality. Record what happens to individual households before shortage, especially when farming begins. Test an occupied save branch across a season boundary using a disposable fixture. Measure readback latency, GPU costs, allocation peaks and visual motion at low speeds. Continue to protect user worlds and keep experimental changes isolated from the live host.
+
+## Continuation and scaling investigation
+
+A production disk round trip after day 90 of the 256 river delta, seed 31415, 400x, failed the deer ledger on day 91. Cumulative counters were excluded from the graph. Independently, v1 quantizes eight layers and rebuilds weather, flux, microclimate and sampling state. A successful load or a matching population on the load screen cannot establish continuation. Keep a v1 compatibility path and compare uninterrupted daily traces against real mid-run disk loads.
+
+Pre-change camera-free samples with fitted founders, 400x, include 1024 seed 27182 over 180 days (19.701 s, 9.14 days/s, 496 MiB reported allocation) and 2048 seed 31415 over 90 days (27.826 s, 3.23 days/s, 652 MiB). Compare identical horizons and histories after optimization.
+
+### Continuation checkpoint
+
+The engine payload is now v2 inside the existing container. Save native texture precision including flow and atmospheric state, physical time, fire, weather and sampling timers, the last CPU observations, planning state and food and wildlife totals. Resolve outstanding GPU requests at capture. Restore field data without requesting a new planning map on v2. Legacy v1 files retain reconstruction of omitted state. SnapshotBuffer stages the body in 4 MiB blocks instead of growing and duplicating one contiguous byte array. It still holds a full uncompressed body in memory.
+
+An occupied 256 seed 31415 disk reload on day 328 reproduced the uninterrupted day 0–1095 CSV (47753924757E36BA). A second occupied reload on day 730 at 512 seed 27182 reproduced FA650DA89615AFBC at day 1095 and passed an immediate SHA-256 comparison of the serialized engine payload. The latter save occupied 23,436,820 bytes. Daily fingerprints sample outcomes and do not cover every byte of the evolving world. Scope is one machine, Unity version and graphics backend.
+
+Weather sampling now overlaps independent physical ticks until another sample or a possible lightning lookup. Weather tables and the land water-distance queue are reused. In the first matched runs the 1024 sample took 16.737 s (10.75 days/s, 3.174 ms CPU frame) and the 2048 sample took 26.914 s (3.34 days/s, 10.558 ms). All 181 and 91 CSV observations matched respectively. The larger map used fewer frames but individual frames were slower. Single-run wall times are noisy and GPU timings were unavailable.
+
+The 20-year extension on 256 seed 31415 ended at 45 + 58 − 60 = 43 residents, 27 deaths at low energy, 2,678.8 unmet of 313,510.6 ration-days. Deer ended at 27 + 42 − 24 hunts − 37 other losses = 8 with no arrivals. This falsifies an inference of stable provisioning from the first decade alone.
+
+### Predator, grazing and food controls
+
+Use the same disposable Unity batch command above. All runs here are fitted river deltas at 400x without a camera unless specified. The editor accepts these independent controls.
+
+| Option | Effect |
+|---|---|
+| `-terrariumClosed 1` | Suppress incoming deer and wolf packs. A zero population can persist. |
+| `-terrariumWolves 0` | Remove founder wolves before the first decision and exclude later wolf arrivals. The usual founder draws still occur. |
+| `-terrariumPeople 0` | Omit people while retaining weather, land and wildlife dynamics. |
+| `-terrariumProvisioning 1` | Log each band's food coverage, residents below 0.3 energy and hectares growing or ripe and fallow every 30 days. |
+| `-terrariumResumeDay N` | Pause after day N, save to disk, perturb the old society, restore through SaveSystem and resume. Use a fresh empty Saves folder and omit the end-only disk flag. |
+
+Compare two runs at exactly the same settings, varying only the resume option. Save Library/TerrariumDays.csv separately after each run and use `python tools/compare_phase0.py full.csv resumed.csv --days 7300`. The new columns validate wolf births, losses and arrivals, deer hunger and acute crowding losses and deaths at low energy. Other deer losses include background mortality whose probability also depends on crowding. Older CSVs remain comparable in pairs with the older columns. A change of species can change later draws on the shared wildlife random stream.
+
+| Closed run | People | Deer accounting | Interpretation |
+|---|---|---|---|
+| 256 seed 31415, 20 years without people | 0 | 27 + 44 births − 52 losses = 19 | Minimum 16, no losses from low energy or acute crowding. |
+| 256 seed 16180, 10 years | 52 + 32 − 33 = 51 | 41 + 16 births − 18 hunts − 27 losses = 12 | 14 deaths at low energy and 1,069.4 unmet ration-days despite near-flat headcount. |
+| 1024 seed 27182, two years without people | 0 | 428 + 92 births − 70 kills − 117 losses = 333 | All seven wolves lost by day 396. Thirty deer losses attributed to low energy. |
+| Same settings without wolves | 0 | 428 + 69 births − 140 losses = 357 | 32 low-energy losses. Removing predators did not end deer decline. |
+| 2048 seed 31415, one year | 159 + 10 − 4 = 165 | 1,667 + 264 births − 88 kills − 188 losses = 1,655 | No missing rations or low-energy human deaths. All 18 wolves lost by day 218. |
+
+Wolf losses occur when pack energy runs out. Neither large-map run recruited pups. Test the effect of following a shrinking herd, encounter distance, pack size and time between kills before recalibrating rates. No animals or food were added to meet a target.
+
+On 256 seed 31415 the first unmet ration occurred on day 3,714. By day 3,750 three bands had no stored food and all 50 of their remaining residents had low energy. They still had 7.07, 3.53 and 5.76 hectares of standing crops. The fourth had 110.5 days of food for ten people. By day 3,810 all four again had food. Investigate reserves across the pre-harvest gap, fallow scheduling, spoilage, labor and travel time for relief. The death counter records energy at death, not a unique medical cause.
+
+### Performance and long continuation regression
+
+The final terrain kernel computes the full physical surface and the tapered visible ice surface in one pass per ordinary tick. The initial settling loop and glacier substeps retain the height-only kernel. A duplicated write during settling was removed. Comparison with the pre-change baselines used identical river deltas without a camera. Measured simulation times exclude initial generation and final checkpoint verification.
+
+| Size and days | Before → after in days/s | CPU frame ms | Reported allocation MiB | Matching history |
+|---|---|---|---|---|
+| 1024, 180 | 9.14 → 11.34 | 4.103 → 3.639 | 496 → 497 | EC7D53AE22DA254A |
+| 2048, 90 | 3.23 → 3.46 | 9.137 → 7.897 | 652 → 654 | 397FEBF4B791020D |
+
+The same original columns matched each day, including day 0. The gains in these samples were 24% and 7%. Allocation is a point sample before saving, not a peak or a GPU memory estimate. The full-year 2048 and two-year 1024 experiments above preceded kernel fusion. Repeat timings across machines and measure p95 frame time and peak memory during large saves before claiming a hardware budget. 4096 remains unvalidated.
+
+The v1 loader reopened a synthetic day-90 save with 46 people in the isolated MCP editor. A v2 day-90 reload at 400x and a rendered uninterrupted 180x run matched all 1,096 daily rows through year three. Earlier precision losses cannot be undone on v1. V2 checkpoints are larger and should be opened with a compatible reader.
+
+A longer comparison found a second problem. On the same build at 256 seed 31415 with closed borders, the day-1801 branch matched all twenty years. The day-3650 branch first diverged in its fingerprint on day 5224 and in reported gathering on day 5563. The year-20 endpoints were 43 versus 48 people. The old graph captured set membership but compacted removed slots. A Unity test removing cell 2 from {1, 2, 3}, rebuilding and adding 4 yielded iteration orders 1, 4, 3 and 1, 3, 4. The road budget and decay draws depended on that order. Allocate work to the most worn cells first, resolve ties by cell index and apply decay draws in cell order. This deliberately changes road selection for new simulations and continued saves. Do not reuse long historical fingerprints across that change.
+
+### Latest acceptance results and handoff
+
+The revised road order passed the same twenty-year pair with and without the day-3650 production disk reload. All 7,301 observations matched, including the three shortage years. The final history was `9EF30F314D01127E`. The day-3650 save was 6,023,398 bytes. For the regression use `-terrariumSize 256 -terrariumSeed 31415 -terrariumDays 7300 -terrariumSpeed 400 -terrariumRender 0 -terrariumClosed 1 -terrariumProvisioning 1 -terrariumExpect 9EF30F314D01127E` and add `-terrariumResumeDay 3650` only on the second run. The change in work assignment first altered the older uninterrupted fingerprint on day 2503.
+
+The final inhabited trajectory was 45 + 59 births − 68 deaths = 36 people. There were 34 deaths at low energy. Missing rations were 1,575.0, 706.9 and 636.7 person-days in years 11, 17 and 18 respectively, totaling 2,918.6 against 305,784.7 demanded. Deer fell as low as five and ended at 27 + 45 births − 22 hunts − 37 background losses = 13. No deer arrivals, low-energy losses or acute crowding losses were recorded. The separate no-human control reached 19. These trajectories show recovery from a low point and repeated pre-harvest stress. They do not establish long-term equilibrium.
+
+The clock suite, weather isolation, replacement safety, multi-block buffer check, old 1,095-day CPU graph and rejection of corrupted wolf and deer accounts passed. The larger world runs and alternate seed measurements above describe the builds at those milestones, before the final road ordering change. No live scenes or player saves were used.
+
+A second final-build pair at 512 seed 27182, 400x, 1,095 days with a day-730 disk reload matched all 1,096 observations (FA650DA89615AFBC). Both ended with 96 people, no deaths at low energy and 47 deer. Of 81 non-hunting losses, 38 were attributed to hunger and three to acute crowding.
+
+Keep Phase 00 open for pack viability, pre-harvest shortage and larger-world checkpoint and frame-time measurements. Repeat across more seeds and independent launches. The current paired tests exercise the real compressed load path in an existing process on one graphics backend. They do not certify cold-start replay, migrations between future builds or cross-device determinism.

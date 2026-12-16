@@ -103,6 +103,16 @@ namespace Terrarium
             if (notices.Count > 400) notices.RemoveAt(0);
         }
 
+        static readonly float[] SeasonWet = { .55f, .35f, .6f, .45f };
+        static readonly float[] WindByWeather = { 4f, 7f, 10f, 19f };
+        static readonly float[] CloudByWeather = { 0, .5f, .8f, 1 };
+        static readonly float[] WaveByWeather = { 0, .03f, .1f, .38f };
+        static readonly float[] OffsetByWeather = { 0, -1, -2.5f, -4 };
+        static readonly float[] HumidityByWeather = { .55f, .84f, .93f, .97f };
+        static readonly float[] FrontByWeather = { 0, .25f, .75f, 1 };
+        static readonly float[] ConvectionByWeather = { .25f, .35f, .35f, .9f };
+        static readonly Color[] GrassBySeason = { new Color(.40f, .56f, .24f), new Color(.42f, .50f, .23f), new Color(.58f, .50f, .25f), new Color(.47f, .44f, .33f) };
+
         /// <summary>Advance by dts simulated seconds. morph = landscape years per calendar year.</summary>
         public void Step(float dts, float now, int N, float morph)
         {
@@ -130,21 +140,21 @@ namespace Terrarium
                 if (stTimer <= 0)
                 {
                     stTimer = 60 + weather.Next() * 120;
-                    float wet = new[] { .55f, .35f, .6f, .45f }[si] * (1 - .45f * dryYear), r = weather.Next();
+                    float wet = SeasonWet[si] * (1 - .45f * dryYear), r = weather.Next();
                     if (weather.Next() > .3f)
                         state = r < .06f + .1f * wet * (si == 1 ? 1.7f : 1) ? Weather.Storm : r < .1f + .6f * wet ? Weather.Rain : r < .72f ? Weather.Cloudy : Weather.Clear;
-                    windTarget = new[] { 4f, 7f, 10f, 19f }[(int)state] * (.7f + .6f * weather.Next());
+                    windTarget = WindByWeather[(int)state] * (.7f + .6f * weather.Next());
                     angTarget = (weather.Next() - .5f) * (state == Weather.Clear ? 2.2f : 1.0f);
                 }
             }
             else state = Weather.Clear;
             int s = (int)state;
             float k = 1 - Mathf.Exp(-dts / 20);
-            tc = new[] { 0, .5f, .8f, 1 }[s]; tw = new[] { 0, .03f, .1f, .38f }[s]; tt = new[] { 0, -1, -2.5f, -4 }[s];
-            trh = new[] { .55f, .84f, .93f, .97f }[s] - .1f * dryYear;
-            tfront = new[] { 0, .25f, .75f, 1 }[s];
+            tc = CloudByWeather[s]; tw = WaveByWeather[s]; tt = OffsetByWeather[s];
+            trh = HumidityByWeather[s] - .1f * dryYear;
+            tfront = FrontByWeather[s];
             // convection: warm-season showers and thunderstorms, strongest in storms and on hot afternoons
-            tconv = new[] { .25f, .35f, .35f, .9f }[s] * Mathf.Clamp01((temp - 10) / 12) * (.4f + .6f * summer);
+            tconv = ConvectionByWeather[s] * Mathf.Clamp01((temp - 10) / 12) * (.4f + .6f * summer);
             cloud += (tc - cloud) * k; wave += (tw - wave) * k; tOff += (tt - tOff) * k;
             rh += (trh - rh) * k; front += (tfront - front) * k; conv += (tconv - conv) * k;
             windSpeed += (windTarget - windSpeed) * k; angOff += (angTarget - angOff) * k * .5f;
@@ -156,7 +166,7 @@ namespace Terrarium
             precip = Mathf.Clamp01(front * rh * 1.2f - .3f + conv * .5f);   // nominal, for names; the atmosphere decides
             light = 1 - .25f * cloud;
             grow = Noise.Sm(2, 14, temp);
-            grass = LerpKeys(Phase, new[] { new Color(.40f, .56f, .24f), new Color(.42f, .50f, .23f), new Color(.58f, .50f, .25f), new Color(.47f, .44f, .33f) });
+            grass = LerpKeys(Phase, GrassBySeason);
             // rare earthquakes on the fault, about one strong one every 400 landscape years
             if (weather.Next() < dts / yearLength * morph / 400f) Quake(5.5f + weather.Next() * 1.5f, now);
         }

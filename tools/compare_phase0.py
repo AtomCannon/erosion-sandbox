@@ -9,6 +9,7 @@ from pathlib import Path
 def observations(path):
     with path.open(encoding="utf-8-sig", newline="") as source:
         previous = None
+        causes = ("hungerLoss", "crowdLoss", "wolfBorn", "wolfLost", "wolfArrived", "starved")
         for day, row in enumerate(csv.DictReader(source)):
             if None in row or None in row.values() or int(row["day"]) != day:
                 raise ValueError(f"{path.name} has a missing or malformed day {day}")
@@ -16,6 +17,19 @@ def observations(path):
                 raise ValueError(f"{path.name} invalid sample on day {day}")
             if previous is None:
                 founders = int(row["deer"])
+                wolves = int(row["wolves"])
+                extended = any(key in row for key in causes)
+                if extended and not all(key in row for key in causes):
+                    raise ValueError(f"{path.name} incomplete wildlife diagnostics")
+            if extended:
+                for key in causes:
+                    if int(row[key]) < (int(previous[key]) if previous else 0):
+                        raise ValueError(f"{path.name} decreasing {key} on day {day}")
+                pack = wolves + int(row["wolfBorn"]) + int(row["wolfArrived"]) - int(row["wolfLost"])
+                if pack < 0 or int(row["wolves"]) != pack:
+                    raise ValueError(f"{path.name} wolf balance on day {day}")
+                if int(row["hungerLoss"]) + int(row["crowdLoss"]) > int(row["lost"]):
+                    raise ValueError(f"{path.name} excess deer losses on day {day}")
             for key in ("born", "arrived", "hunted", "predated", "lost", "need", "shortfall",
                         "grain", "gather", "fish", "meat", "spoilage"):
                 if float(row[key]) < (float(previous[key]) if previous else 0):

@@ -251,7 +251,6 @@ namespace Terrarium
             Heights();
             // let the water find its level before the first frame: flows, lakes and springs settle
             for (int i = 0; i < SettleSteps; i++) Step(DT, settling: true);
-            Derive();
             Micro();
             physicalTime = SimTime = 0;
             Derive();
@@ -284,13 +283,12 @@ namespace Terrarium
                 requestedSeconds = System.Math.Min((maxStepsPerFrame + 1) * (double)DT,
                     requestedSeconds + speed * (double)Mathf.Min(Time.unscaledDeltaTime, .1f));
                 while (requestedSeconds >= DT && StepsThisFrame < limit &&
-                    ecoPending == 0 && !planPending && !Air.Pending && (!hasLife || !living.DayDue))
+                    ecoPending == 0 && !planPending && Air.CanAdvance(DT, strikeTimer) && (!hasLife || !living.DayDue))
                 {
                     requestedSeconds -= DT;
                     Climate.Step(DT, SimTime, N, landscapeTime);
                     Lightning(DT);
                     Step(DT, false);
-                    Derive();
                     Air.Step(DT, this);
                     Climate.Animate(DT);
                     if (hasLife) living.MoveTick(DT);
@@ -456,8 +454,9 @@ namespace Terrarium
             // 5. slow processes, a couple of times per simulated second
             slowAcc += dt;
             if (slowAcc >= SlowTick || settling) { Slow(slowAcc, settling); slowAcc = 0; }
-            // 6. cache terrain and water-surface heights for the next step's neighbour reads
-            Heights();
+            // The normal tick writes physics heights and the atmosphere/view map in one pass.
+            // During initial settling, only the height cache is needed.
+            if (settling) Heights(); else Derive();
             // Avoid accumulating single-precision rounding error over years of short ticks.
             physicalTime += dt;
             SimTime = (float)physicalTime;
@@ -476,7 +475,7 @@ namespace Terrarium
             cs.SetFloat("uK", Mathf.Min(1, .85f * acc / .3f));
             cs.Dispatch(kThermal, g, g, 1);
             L1.Swap(); L2.Swap(); C.Swap(); X.Swap(); V.Swap();
-            if (settling) { Heights(); return; }
+            if (settling) return;
             // weathering, karst, uplift, snow, glacier balance, permafrost, soils, fire, plants
             float lyrs = acc / Climate.yearLength * landscapeTime;
             float slip = Climate.pendingSlip; Climate.pendingSlip = 0;
@@ -520,7 +519,11 @@ namespace Terrarium
 
         void Derive()
         {
-            Bind(kDerive); cs.SetTexture(kDerive, "oD", D);
+            // This kernel writes Hs, so do not bind it as an input here.
+            cs.SetTexture(kDerive, "L1", L1.Cur); cs.SetTexture(kDerive, "L2", L2.Cur);
+            cs.SetTexture(kDerive, "C", C.Cur); cs.SetTexture(kDerive, "W", W.Cur);
+            cs.SetTexture(kDerive, "S", S.Cur);
+            cs.SetTexture(kDerive, "oHs", Hs); cs.SetTexture(kDerive, "oD", D);
             cs.Dispatch(kDerive, Groups, Groups, 1);
         }
 
@@ -535,7 +538,6 @@ namespace Terrarium
             cs.SetInt("uMode", mode); cs.SetInt("uMat", material);
             cs.Dispatch(kBrush, Groups, Groups, 1);
             L1.Swap(); L2.Swap(); W.Swap();
-            Heights();
             Derive();
         }
 

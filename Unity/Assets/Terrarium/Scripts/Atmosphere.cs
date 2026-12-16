@@ -29,6 +29,25 @@ namespace Terrarium
         public bool Pending { get; private set; }
         int generation;
         float timer;
+        const float SampleInterval = 2f;
+
+        // Lightning reads the most recent sample. Do not cross its next use or skip a sample.
+        internal bool CanAdvance(float dt, float strikeTimer) =>
+            !Pending || (timer + dt < SampleInterval && strikeTimer > dt);
+
+        internal void Save(System.IO.BinaryWriter w)
+        {
+            w.Write(WeatherTime); w.Write(Offset.x); w.Write(Offset.y); w.Write(timer);
+            w.Write(MeanRain); w.Write(RainCover);
+            TerrariumSim.SaveSample(w, Data);
+        }
+
+        internal void Load(System.IO.BinaryReader r)
+        {
+            WeatherTime = r.ReadSingle(); Offset = new Vector2(r.ReadSingle(), r.ReadSingle()); timer = r.ReadSingle();
+            MeanRain = r.ReadSingle(); RainCover = r.ReadSingle();
+            Data = TerrariumSim.LoadSample(r, M);
+        }
 
         public Atmosphere()
         {
@@ -90,9 +109,9 @@ namespace Terrarium
                 i ^= 1;
             }
             timer += dt;
-            if (timer >= 2f && !Pending)
+            if (timer >= SampleInterval && !Pending)
             {
-                timer -= 2f; Pending = true; int request = generation;
+                timer -= SampleInterval; Pending = true; int request = generation;
                 AsyncGPUReadback.Request(Cur, 0, r =>
                 {
                     if (generation != request) return;

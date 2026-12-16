@@ -105,7 +105,7 @@ namespace Terrarium
         int nextId;
         public int births, deaths, starved;
         public uint RandomState => rng.State;
-        [NonSerialized] public double gatheredFood, fishFood, gameFood, grainFood, requiredFood, missingFood, spoilage;
+        public double gatheredFood, fishFood, gameFood, grainFood, requiredFood, missingFood, spoilage;
         [NonSerialized] public Action<string> chronicle;
 
         public Society(TerrariumSim sim, Land land, Wildlife wild, int seed) { this.sim = sim; this.land = land; this.wild = wild; rng = new Rng(seed * 13 + 5); }

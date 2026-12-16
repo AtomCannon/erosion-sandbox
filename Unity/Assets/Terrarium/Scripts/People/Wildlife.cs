@@ -36,7 +36,9 @@ namespace Terrarium
 
         public Wildlife(Land land, int N, int seed) { this.land = land; this.N = N; rng = new Rng(seed * 7 + 11); }
 
-        [NonSerialized] public int deerBorn, deerHunted, deerPredated, deerLost, deerArrived;
+        public int deerBorn, deerHunted, deerPredated, deerLost, deerArrived;
+        public int deerHungry, deerCrowded, wolfBorn, wolfLost, wolfArrived;
+        public bool closedBorders, excludeWolves;
         public uint RandomState => rng.State;
         public int Count(Species s) { int c = 0; foreach (var h in herds) if (h.species == s) c += h.count; return c; }
 
@@ -106,7 +108,6 @@ namespace Terrarium
             float km2 = (float)N * N * 36f / 1e6f;
             float crowdDeer = Count(Species.Deer) / Mathf.Max(1, km2 * 15f * MeanForage() / .5f);
             float crowdIbex = Count(Species.Ibex) / Mathf.Max(1, km2 * 4f);
-            var wolvesToAdd = new List<Herd>();
             for (int k = herds.Count - 1; k >= 0; k--)
             {
                 var h = herds[k];
@@ -137,9 +138,18 @@ namespace Terrarium
                 // hunger and cold kill the weak
                 int before = h.count;
                 float crowd = h.species == Species.Deer ? crowdDeer : crowdIbex;
-                if (h.energy < .3f && rng.Next() < .25f) h.count -= Mathf.Max(1, Mathf.RoundToInt(h.count * .03f));
+                if (h.energy < .3f && rng.Next() < .25f)
+                {
+                    h.count -= Mathf.Max(1, Mathf.RoundToInt(h.count * .03f));
+                    if (h.species == Species.Deer) deerHungry += before - Mathf.Max(0, h.count);
+                }
                 if (rng.Next() < .0003f * h.count * (1 + 3 * Mathf.Max(0, crowd - 1))) h.count--;   // old age, accidents, disease: about one in ten a year, more when crowded
-                if (crowd > 1.2f && rng.Next() < .02f * (crowd - 1.2f)) h.count -= Mathf.Max(1, Mathf.RoundToInt(h.count * .1f));   // a hard spell thins an overcrowded herd
+                if (crowd > 1.2f && rng.Next() < .02f * (crowd - 1.2f))
+                {
+                    int remaining = Mathf.Max(0, h.count);
+                    h.count -= Mathf.Max(1, Mathf.RoundToInt(h.count * .1f));
+                    if (h.species == Species.Deer) deerCrowded += remaining - Mathf.Max(0, h.count);
+                }
                 if (h.species == Species.Deer) deerLost += before - Mathf.Max(0, h.count);
                 before = h.count;
                 // the calves: crowding and a poor summer mean fewer
@@ -155,10 +165,10 @@ namespace Terrarium
                 if (h.count <= 0) herds.RemoveAt(k);
             }
             // newcomers wander in from the wider land when numbers run low
-            if (phase > .3f && phase < .3f + 1f / 365f)
+            if (!closedBorders && phase > .3f && phase < .3f + 1f / 365f)
             {
                 if (Count(Species.Deer) < km2 * 2) { int i = EdgeBlock(); if (i >= 0) { Spawn(Species.Deer, land.Center(i), 8); deerArrived += 8; chronicle?.Invoke("Red deer wandered in from beyond the hills"); } }
-                if (km2 >= 3 * 12f && Count(Species.Wolf) < 3 && rng.Next() < .5f) { int i = EdgeBlock(); if (i >= 0) { Spawn(Species.Wolf, land.Center(i), 3); chronicle?.Invoke("A wolf pack came over the passes"); } }
+                if (!excludeWolves && km2 >= 3 * 12f && Count(Species.Wolf) < 3 && rng.Next() < .5f) { int i = EdgeBlock(); if (i >= 0) { Spawn(Species.Wolf, land.Center(i), 3); wolfArrived += 3; chronicle?.Invoke("A wolf pack came over the passes"); } }
             }
         }
 
@@ -215,8 +225,14 @@ namespace Terrarium
                 }
             }
             else w.target = w.pos + new Vector2(rng.Next() - .5f, rng.Next() - .5f) * 200;
-            if (w.energy < 0) { w.count--; w.energy = .3f; }
-            if (phase > .2f && phase < .2f + 1f / 365f && w.energy > .4f && Count(Species.Wolf) < (float)N * N * 36f / 1e6f / 12f) w.count += 2 + (int)(rng.Next() * 3);   // wolves hold territories: about one per 12 km²
+            if (w.energy < 0) { wolfLost++; w.count--; w.energy = .3f; }
+            // Wolves hold territories, about one per 12 km².
+            if (phase > .2f && phase < .2f + 1f / 365f && w.energy > .4f &&
+                Count(Species.Wolf) < (float)N * N * 36f / 1e6f / 12f)
+            {
+                int pups = 2 + (int)(rng.Next() * 3);
+                w.count += pups; wolfBorn += pups;
+            }
             if (w.count > 10) { int half = w.count / 2; w.count -= half; var nw = Spawn(Species.Wolf, w.pos + new Vector2(80, 0), half); nw.energy = .6f; }
             if (w.count <= 0) herds.Remove(w);
         }
