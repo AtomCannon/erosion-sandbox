@@ -1,6 +1,6 @@
 # Phase 00 | Simulation baseline and integrity
 
-**In progress.** Start with the [latest results](#continuation-and-scaling-investigation) and [replay instructions](#current-validation-and-handoff). The dated entries below preserve earlier experiments. Read [Vision](docs/VISION.md), [Roadmap](docs/ROADMAP.md) and the [Earth system map](docs/ENGINE.md). The release goal is 0.2, spanning phases 00 and 01.
+**In progress.** Start with the [latest results](#final-ecology-results-and-handoff) and [replay instructions](#reproduce-the-ecology-checks). The dated entries below preserve earlier experiments. Read [Vision](docs/VISION.md), [Roadmap](docs/ROADMAP.md) and the [Earth system map](docs/ENGINE.md). The release goal is 0.2, spanning phases 00 and 01.
 
 ## Starting point
 
@@ -196,7 +196,7 @@ The v1 loader reopened a synthetic day-90 save with 46 people in the isolated MC
 
 A longer comparison found a second problem. On the same build at 256 seed 31415 with closed borders, the day-1801 branch matched all twenty years. The day-3650 branch first diverged in its fingerprint on day 5224 and in reported gathering on day 5563. The year-20 endpoints were 43 versus 48 people. The old graph captured set membership but compacted removed slots. A Unity test removing cell 2 from {1, 2, 3}, rebuilding and adding 4 yielded iteration orders 1, 4, 3 and 1, 3, 4. The road budget and decay draws depended on that order. Allocate work to the most worn cells first, resolve ties by cell index and apply decay draws in cell order. This deliberately changes road selection for new simulations and continued saves. Do not reuse long historical fingerprints across that change.
 
-### Latest acceptance results and handoff
+### Road ordering results and handoff
 
 The revised road order passed the same twenty-year pair with and without the day-3650 production disk reload. All 7,301 observations matched, including the three shortage years. The final history was `9EF30F314D01127E`. The day-3650 save was 6,023,398 bytes. For the regression use `-terrariumSize 256 -terrariumSeed 31415 -terrariumDays 7300 -terrariumSpeed 400 -terrariumRender 0 -terrariumClosed 1 -terrariumProvisioning 1 -terrariumExpect 9EF30F314D01127E` and add `-terrariumResumeDay 3650` only on the second run. The change in work assignment first altered the older uninterrupted fingerprint on day 2503.
 
@@ -207,3 +207,108 @@ The clock suite, weather isolation, replacement safety, multi-block buffer check
 A second final-build pair at 512 seed 27182, 400x, 1,095 days with a day-730 disk reload matched all 1,096 observations (FA650DA89615AFBC). Both ended with 96 people, no deaths at low energy and 47 deer. Of 81 non-hunting losses, 38 were attributed to hunger and three to acute crowding.
 
 Keep Phase 00 open for pack viability, pre-harvest shortage and larger-world checkpoint and frame-time measurements. Repeat across more seeds and independent launches. The current paired tests exercise the real compressed load path in an existing process on one graphics backend. They do not certify cold-start replay, migrations between future builds or cross-device determinism.
+
+## Predator and harvest investigation
+
+Start from 7a72ee2. Keep immigration disabled in viability tests. At 1024 seed 27182 the original pack killed 70 deer yet all seven wolves died by day 396. At 2048 seed 31415 there were 88 kills and 18 wolf deaths by day 218. A wolf could retain a depleted target until 1.7 km away, pursue yesterday's position, and discard nearly a whole carcass at the energy ceiling. An energy reset after each death then added food value without a kill. Instrument real encounters, kills, time without food and recruitment. Require living prey to supply every meal.
+
+The farm planner counted all fallow land at full area, even after declining fertility. At the initial 0.32 ha per person, a half-fertile planted hectare budget can yield only 200 rations per resident per year before drought, storage loss or fallow. Earlier tests showed empty stores in front of standing crops. Test changes to field planning, labor and reserves without raising yields, adding food, shrinking the starting population or preventing genuine deaths.
+
+### Diagnostic experiments
+
+The first pack correction revisits available prey daily, follows actual movement, retains a finite remainder from each kill and removes the energy reset on death. Initial 1024 no-human seed 27182 closed run at 400x, 1,825 days, ended with four of seven wolves and 213 of 428 deer. There were 229 deer kills in 819 attack opportunities. That is a continuing decline. A successful first winter is insufficient.
+
+The first yield-aware acreage trial on 256 seed 31415 converted annual ration demand to field projects and protected stores. Over twenty years it recorded 956 missing ration-days and 13 deaths at low energy. The first failures shifted to the foragers. By day 2,190 two foraging groups held only 88 and 175 rations while the villages held 12,791 and 8,457. Test a separate wild-gathering threshold, keep hands available when stores are low and ask for help before the last ten days. Protect the donor at delivery and keep the existing travel, refusal and relationship rules.
+
+For a controlled stress test use `-terrariumWildYears 30` on a run of at least 365 days. Retain 25 habitat samples at 15-day intervals from year one. A separate local population starts from the same seed, repeats that seasonal sequence with the normal grazing, predation, regrowth and movement rules, and carries depleted forage and surviving herds through every year. It has no human take, immigration, new weather, terrain evolution or settlement expansion. Its annual results go to Library/TerrariumWild.csv. Treat these as a sensitivity test alongside full GPU runs. They cannot replace them.
+
+### Limits exposed by longer trials
+
+Using more of a kill alone left 1024 seed 27182 without wolves in year 9 of a repeated-habitat test. Limiting detection to 2.5 km, requiring a pair and limiting recruits to available territories still led to extinction by years 7 and 6 on seeds 27182 and 31415. Initial packs could take 57 deer a year with almost no adult turnover. Applying the grazer background hazard to packs and accounting for territorial pressure delayed collapse to years 16 and 26. Packs then lost all members while prey still existed. Test adjacent grazing, density-dependent calf recruitment and additional hunting effort under hunger. These model assumptions still need independent calibration.
+
+Earlier relief requests, rechecking donor need at delivery and leaving wild resources for foragers once villages have six months of food produced no missing rations on 256 seeds 31415 and 16180 over twenty years. Both were closed. But the first seed lost 170,656 ration-days to spoilage while producing 638,187 from grain. Test carrying stored grain into spring planting decisions, resting more fields and counting surplus grain before clearing new ground. Keep initial farms, grain yield, founder counts, crop labor, travel, frost, spoilage and donor debits in place.
+
+### Closed-world results
+
+The [mechanics and units](docs/ENGINE.md#stored-food-and-field-decisions) cover finite kill energy, grazing, recruitment, food storage and sowing. The change to grazing makes a hungry animal prefer a patch that can cover today's needs. In the previous version, both species disappeared by year 24 in the 1024 seed 27182 uninhabited habitat replay. With the revised search, hungry deer losses over the first 50 years dropped from 232 to 130. Deer and wolves survived all 50 years. A separate empty-range control consumed its three cached rations once and lost all three wolves to starvation within 60 more days with zero kills, births or arrivals.
+
+**Food.** Neither 256² map started with wolves. Each inhabited river delta ran for 7,300 days without immigration. No missing rations or low-energy deaths appeared on either map. Ordinary deaths continued. The historical comparison on 16180 covers only the first ten years.
+
+| Seed | Previous years | Previous unmet rations | Previous low-energy deaths | People at founding → year 20 | Births / deaths | Deer minimum → final | Spoiled rations | Final history |
+| --- | ---: | ---: | ---: | --- | --- | --- | ---: | --- |
+| 31415 | 20 | 2,918.6 | 34 | 45 → 91 | 87 / 41 | 15 → 19 | 57,576.4 | `2EF0278DC36B40E9` |
+| 16180 | 10 | 1,069.4 | 14 | 52 → 97 | 83 / 38 | 14 → 18 | 60,077.3 | `CC5A40DDCA03E9BF` |
+
+Accounting for carryover cut spoilage by 66% and 57% respectively against the intermediate twenty-year reserve trials. Absolute spoilage on 31415 still exceeds the earlier, smaller and underfed population's 30,409. These outcomes remain sensitive to fertile land, mouths to feed and access to neighbors. The food counter reports tenths of a ration. The low-energy counter describes condition at death and cannot establish a unique medical cause.
+
+**Wildlife sensitivity before adjusting small-pack hunting.** Each row repeats first-year habitat with no people in the replay. The source column indicates whether the original GPU world had people. The two 27182 rows share a seed. All four rows passed daily closed-population checks. Values separated by an arrow compare mean year-end counts in years 31–40 and 41–50.
+
+| Size | Seed | Source | Deer means | Wolf means | Daily minimum deer / wolves | Final deer / wolves | Wolf starvation deaths |
+| --- | --- | --- | --- | --- | --- | --- | ---: |
+| 1024 | 27182 | inhabited | 185.3 → 178.6 | 2.9 → 2.7 | 164 / 2 | 170 / 3 | 0 |
+| 1024 | 27182 | uninhabited | 163.5 → 134.9 | 2.9 → 2.7 | 124 / 2 | 141 / 3 | 0 |
+| 1024 | 31415 | inhabited | 211.3 → 213.1 | 2.7 → 2.7 | 194 / 2 | 221 / 3 | 0 |
+| 2048 | 31415 | inhabited | 834.0 → 851.8 | 10.6 → 11.2 | 789 / 9 | 790 / 12 | 1 |
+
+A stable-looking average can hide a low endpoint. The 2048 replay ended one deer above its daily minimum. Two wolves are also the smallest reproducing pack. The uninhabited 27182 replay had the largest late relative decline in deer, about 17.5%. A 100-year extension matched all 50 annual rows, then lost both species during year 72. Between years 60 and 70, wolves took another 251 deer while the deer population fell from 105 to 23. The annual kill rate barely responded as prey declined. This invalidated a conclusion of equilibrium based on half a century alone.
+
+**Inhabited controls before adjusting small-pack hunting.** The 1024² worlds with people and changing weather completed ten years with no food shortages, low-energy deaths or arrivals. Seed 27182 ended at 210 people, 206 deer and three wolves. Seed 31415 ended at 181 people, 238 deer and three wolves. On 27182 the day-1,095 production disk reload in a separate eight-year run matched the uninterrupted run through all 2,921 observations, including five years after loading. The saved physical state matched on restore. Reload took 9.17 s. On 31415 the first five years matched all 1,826 observations of an independent shorter run. At 2048² seed 31415, 172 people, 1,346 deer and 13 wolves remained on day 730. The 256² food and renderer tests above are from this build. Those worlds have no packs and closed borders, so they do not execute the subsequent hunting change.
+
+### Small-pack investigation
+
+With the same 0.85 hunting threshold for every pack, a pair starting to hunt at 17 reserve days could store only about 24 of the 45 wolf-days in a deer after an immediate kill in warm weather. A three-wolf pack could store about 36. That wasted meat and maintained unnecessary pressure on the last herds. Let demand and usable storage set the next hunt. A pack of three starts searching at 14 days of reserves, a pair at ten, and packs of four or more retain the original 17. The lead time is a decision threshold. An unsuccessful search can still exhaust the pack. Keep the same prey energy, daily cost, cache limit, detection range, mortality, recruitment, forage and borders.
+
+The uninhabited source for seed 27182 at 1024² generated the same 366 daily observations through the first year. The revised habitat replay reached 100 years. From the end of year 60 to the end of year 70 the previous run lost 82 deer net. The revised run gained 11 over that interval and recorded 234 kills instead of 251. The changed rule lets a small pack defer hunting while it can live on reserves. At year 100 the revised deer ledger was 428 + 4,964 births − 2,380 wolf kills − 2,800 other losses = 212. The wolf ledger was 7 + 32 births − 36 losses = 3. Two wolf losses came from starvation. The minimum counts were 178 deer and two wolves.
+
+### Reproduce the ecology checks
+
+Use Unity 6000.7.0f1 and a disposable host with the current asset tree. Run each case in a fresh editor process. The earlier fingerprints in this record belong to earlier model versions. This example captures the ten-year checkpoint case and a separate century of repeated habitat.
+
+```text
+Unity -batchmode -projectPath "<test host>" -executeMethod Terrarium.EditorTools.SimulationSmoke.Run -terrariumSize 1024 -terrariumDays 3650 -terrariumSeed 27182 -terrariumPeople 1 -terrariumSpeed 400 -terrariumClosed 1 -terrariumProvisioning 1 -terrariumRender 0 -terrariumResumeDay 1095 -terrariumWildYears 100 -logFile "<smoke log>"
+```
+
+Copy `Library/TerrariumDays.csv` and, when requested, `Library/TerrariumWild.csv` before the next run. Use a separate empty save folder for checkpoint tests. Omit `-terrariumResumeDay` for uninterrupted play. Omit `-terrariumWildYears` for daily traces alone. The optional experiment retains 25 land samples and writes annual rows after the coupled run. The last five days of a year use the day-360 sample.
+
+Run the five [validator tests](tools/test_ecology_phase0.py) without Unity to check missing days, immigration, cause accounting, food expectations and whether an extinction can be detected in a balanced ledger. The [ecology checker](tools/ecology_phase0.py) uses the standard library. It checks annual or daily counts, reports late changes and can enforce specific expectations for known scenarios. Habitat files summarize daily minima. For daily traces supply a run made with closed borders. The checker can detect arrivals but cannot infer whether a migration opportunity was enabled. Enforcing coexistence on a map founded without wolves will fail.
+
+```text
+python -B tools/test_ecology_phase0.py
+python tools/ecology_phase0.py settlement31415.csv settlement16180.csv --years 20 --require-food
+python tools/ecology_phase0.py checkpoint.csv --years 10 --require-food --require-coexistence
+python tools/ecology_phase0.py habitat.csv --years 100 --habitat --require-coexistence
+python tools/compare_phase0.py uninterrupted.csv resumed.csv --days 3650
+```
+
+For the 256² cases set 7,300 days and the indicated seed. Omit the replay and reload switches on those food runs. For the other inhabited habitat samples omit the reload and use 3,650 days at 1024² and 730 days at 2048², both seed 31415. For the uninhabited source set `-terrariumPeople 0` at 1024² seed 27182 for 365 days with no reload. To compare two different durations, retain the header, founding and exactly the same number of days in both input copies. A match concerns sampled state and the recorded history on this backend. It cannot establish bitwise equality of every object or transfer to another device.
+
+The food and coexistence checks rejected the earlier 31415 shortage run and 27182 wolf extinction. A deliberate wolf-starvation count greater than total deaths was rejected on the edited day. Clock, graph, calendar, save replacement and legacy day-1,095 graph checks passed. A separate 256² seed 31415 rendered run at 180x with a day-730 production reload matched the 400x uninterrupted run through all 1,096 observations, ending at `019FF963A9D6A9E7`. The pre-meal storage formula agreed with daily depletion to within 0.00014 ration for unit demand over 1, 30, 180, 365 and 630 days.
+
+### Final ecology results and handoff
+
+**Phase 00 remains open.** The revised rules resolved the observed early pack loss and pre-harvest food deficits in these closed scenarios. All four century replays maintained both species. In the inhabited worlds deer continued to fall. An equilibrium under changing habitat and human pressure is still unconfirmed.
+
+All three final inhabited runs used the river delta at 400x with no camera, closed borders, ordinary human activity, evolving physical conditions and 100 years of separate habitat replay. All passed the daily accounting checks with zero unmet rations, low-energy human deaths, wolf starvation deaths or arrivals. The daily deer minimum was the ending count in every row.
+
+| Size | Seed | Coupled years | People start → end | Deer start → end | Wolves start → minimum → end | Kills | Final history |
+| --- | --- | ---: | --- | --- | --- | ---: | --- |
+| 1024 | 27182 | 10 | 157 → 204 | 428 → 204 | 7 → 2 → 3 | 279 | `C40862732C7367EC` |
+| 1024 | 31415 | 10 | 172 → 181 | 416 → 226 | 7 → 2 → 3 | 279 | `D10CED6D772BEF45` |
+| 2048 | 31415 | 2 | 159 → 172 | 1,667 → 1,353 | 18 → 13 → 13 | 255 | `AD796FAE515727F5` |
+
+At 1024² each pack recruited two pups and lost six wolves. The year-end deer counts for 27182 were 357, 279, 261, 251, 246, 239, 228, 212, 210 and 204. The counts for 31415 were 400, 330, 272, 264, 262, 255, 252, 245, 239 and 226. Humans took four and zero deer respectively. Non-predation losses excluding hunting were 398 and 334, including 65 and zero hunger deaths. Separate winter access to forage from background attrition and calf recruitment when diagnosing further decline.
+
+Seed 27182 passed the day-1,095 production load including the physical digest and continued for seven more years. Its 78,013,836-byte save took 9.14 s to round-trip. A full uninterrupted comparison for this final ten-year case remains outstanding. The 256² rendered checkpoint comparison passed again on the final build. During overlapping editor tests, the inhabited runs above measured 8.28, 8.42 and 2.32 days per second respectively. The samples exclude the subsequent replay. They cannot establish isolated frame performance.
+
+**Separate 100-year experiments.** Year-end means compare years 81–90 with 91–100. All four runs used 25 repeating seasonal samples, no people in the replay, no arrivals and no population floors. Source worlds differ in size, seed or human presence. These four trajectories share two seeds.
+
+| Size | Seed | Source | Deer means | Wolf means | Daily minimum deer / wolves | Final deer / wolves | Wolf starvation deaths |
+| --- | --- | --- | --- | --- | --- | --- | ---: |
+| 1024 | 27182 | inhabited | 177.1 → 177.2 | 2.8 → 2.7 | 149 / 2 | 151 / 3 | 0 |
+| 1024 | 27182 | uninhabited | 211.9 → 204.1 | 2.7 → 2.8 | 178 / 2 | 212 / 3 | 2 |
+| 1024 | 31415 | inhabited | 206.6 → 225.3 | 2.8 → 2.6 | 177 / 2 | 213 / 3 | 1 |
+| 2048 | 31415 | inhabited | 886.0 → 874.4 | 10.4 → 10.8 | 799 / 7 | 855 / 11 | 11 |
+
+The smallest packs repeatedly reached the pair required for recruitment. The inhabited 27182 source ended its replay just two deer above its minimum despite nearly equal late means. Track these low points as well as the averages.
+
+**Next experiment.** Compare the ten-year 27182 checkpoint history against a fresh uninterrupted run with the same settings. Extend the fully coupled 1024² pair beyond the initial decline and the 2048² run beyond year two. For longer runs the smoke harness currently has a 600-second wall-clock timeout. Use an explicit longer test timeout or audited checkpoints while retaining the daily checks. Include additional seeds, contrasting terrain and a matched no-human control. Track recruitment, predation, winter losses and annual stores before making another calibration change. Keep the live installation separate until review.

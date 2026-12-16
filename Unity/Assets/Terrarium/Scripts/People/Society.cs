@@ -315,7 +315,7 @@ namespace Terrarium
                 {
                     if (o == poor || o.moving) continue;
                     float on = 0; foreach (var p in o.People()) on += p.Need;
-                    float s = o.food - on * 40;                    // keep forty days for themselves
+                    float s = o.food - (o.settled ? Reserve(o, on, sim.LifePhase) : on * 40);
                     if (s > spare && Vector2.Distance(o.camp, poor.camp) < 30000 / 6f) { spare = s; rich = o; }
                 }
                 if (rich == null) continue;
@@ -328,33 +328,36 @@ namespace Terrarium
             }
         }
 
-        // Keep enough for the next harvest, plus a month against delay and allowance for
-        // storage losses. Do not count an unplanted or failed crop as future bread.
+        const float GrainRetention = .9993f;
+
+        // Stores are depleted by spoilage before each meal. Sum the geometric
+        // series backwards to budget the initial stock for a given eating period.
+        static float StoredRations(float daily, float days) =>
+            daily * (Mathf.Pow(GrainRetention, -days) - 1) / (1 - GrainRetention);
+
         static float Reserve(Band b, float need, float phase)
         {
-            float days = 300;
-            if (phase < .66f)
-            {
-                float crop = 0;
-                foreach (var f in b.fields)
-                    if (f.stage == FieldStage.Growing || f.stage == FieldStage.Ripe)
-                        crop += f.Ha * f.fert * f.health * PersonDaysPerHa;
-                if (crop >= need * 180)
-                    days = Mathf.Min(days, ((.66f - phase) * 365 + 30) / Mathf.Pow(.9993f, (.66f - phase) * 365));
-            }
-            return need * days;
+            if (!b.settled) return need * 300;
+            // Protect the lean season plus a month against a late harvest.
+            // Until a substantial crop is actually growing, keep a full year.
+            float crop = 0;
+            foreach (var f in b.fields)
+                if (f.stage == FieldStage.Growing || f.stage == FieldStage.Ripe)
+                    crop += f.Ha * f.fert * f.health * PersonDaysPerHa;
+            float days = phase < .66f && crop >= need * 180 ? (.66f - phase) * 365 + 30 : 365;
+            return StoredRations(need, days);
         }
 
         /// <summary>Starving people go begging: a village of another people with a full granary may spare grain,
-        /// the more readily the less warlike it is. Each tribe asks at most once a season.</summary>
+        /// the more readily the less warlike it is. Allow time for a reply before asking again.</summary>
         void SeekHospitality(Tribe t, int day)
         {
-            if (day - t.lastBegged < 40) return;
+            if (day - t.lastBegged < 10) return;
             foreach (var poor in t.bands)
             {
                 if (poor.moving) continue;
                 float need = 0; foreach (var p in poor.People()) need += p.Need;
-                if (need <= 0 || poor.food > need * 10) continue;
+                if (need <= 0 || poor.food > need * 30) continue;
                 Band host = null; float best = 0;
                 foreach (var o in AllBands)
                 {
@@ -369,7 +372,6 @@ namespace Terrarium
                 }
                 if (host == null) continue;
                 t.lastBegged = day;
-                float hn = 0; foreach (var p in host.People()) hn += p.Need;
                 var r = Rel(t, host.tribe);
                 if (!r.met) { r.met = true; r.metDay = day; r.standing = 0; }
                 var h2 = host; var pb = poor;
@@ -377,6 +379,8 @@ namespace Terrarium
                 Send(JourneyKind.Begging, poor, host, poor.camp, host.camp, 2, true, () =>
                 {
                     if (R() > refuse) { r.standing = Mathf.Max(-1, r.standing - .15f); Note(r, $"The {h2.name} turned away the starving {pb.name}"); return; }
+                    if (h2.Count == 0 || pb.Count == 0 || r.war) return;
+                    float hn = 0; foreach (var p in h2.People()) hn += p.Need;
                     float give = Mathf.Max(0, Mathf.Min((h2.food - Reserve(h2, hn, sim.LifePhase)) * .3f, need * 60));
                     if (give <= 0) return;
                     h2.food -= give; pb.food += give;
@@ -466,7 +470,9 @@ namespace Terrarium
             float need = 0; foreach (var p in b.People()) need += p.Need;
             // Once grain covers the season, stop stripping wild patches for stores
             // that will spoil. Field work, wood, building and crafts still proceed.
-            bool provisioned = b.settled && b.food >= Reserve(b, need, phase);
+            // A village that can feed itself until harvest should leave nearby
+            // wild stocks to foragers. Keep the annual grain budget for planting.
+            bool provisioned = b.settled && b.food >= Mathf.Min(Reserve(b, need, phase), need * 180);
             // A fresh carcass is costly to carry and store. Scarce, wary game is harder to encounter.
             Herd game = b.food < need * 30 ? wild.Nearest(b.camp, 6500 / TerrariumSim.CellSize, true) : null;
             float encounter = game == null ? 0 : Mathf.Clamp01(game.count / 12f) *
@@ -620,7 +626,7 @@ namespace Terrarium
         void Eat(Band b, bool winter)
         {
             float need = 0; foreach (var p in b.People()) need += p.Need;
-            float keep = b.settled ? .9993f : winter ? DriedRetention : .994f;    // grain keeps; dried nuts and smoked meat keep; fresh food spoils
+            float keep = b.settled ? GrainRetention : winter ? DriedRetention : .994f;    // grain keeps; dried nuts and smoked meat keep; fresh food spoils
             keep = Mathf.Lerp(keep, 1, Mathf.Clamp01(b.goods[(int)Good.Pots] / Mathf.Max(1, b.Count)) * .5f);   // sealed jars halve the losses
             // A foraging camp can maintain a drying fire for stores beyond a week.
             // One hearth-day of wood tends 1,000 stored ration-days for one day.

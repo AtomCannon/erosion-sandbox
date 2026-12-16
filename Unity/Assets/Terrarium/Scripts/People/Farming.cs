@@ -302,10 +302,22 @@ namespace Terrarium
             if (phase >= .02f && phase < .02f + 1.5f / 365f && day - b.yearTurned > 200)
             {
                 b.yearTurned = day;
+                // Aim to reach the harvest after this one, allowing a month of
+                // delay. Carry-over grain can spare both soil and sowing labor.
+                float daily = 0;
+                foreach (var p in b.People()) daily += p.Need;
+                float sowBudget = StoredRations(daily, (1 + .66f - phase) * 365 + 30) - b.food;
                 foreach (var f in b.fields)
                 {
-                    if (f.fert < .5f) { f.stage = FieldStage.Fallow; f.work = -1; }   // resting this year
-                    else { f.work = 0; if (f.stage == FieldStage.Fallow || f.stage == FieldStage.Stubble || f.stage == FieldStage.Ripe) f.stage = FieldStage.Stubble; }
+                    if (f.fert < .5f || sowBudget <= 0)
+                    {
+                        f.stage = FieldStage.Fallow; f.work = -1;
+                        continue;
+                    }
+                    sowBudget -= f.Ha * f.fert * f.health * PersonDaysPerHa;
+                    f.work = 0;
+                    if (f.stage == FieldStage.Fallow || f.stage == FieldStage.Stubble || f.stage == FieldStage.Ripe)
+                        f.stage = FieldStage.Stubble;
                 }
             }
             // crops grow with warmth and are set back by frost and drought
@@ -372,15 +384,16 @@ namespace Terrarium
             {
                 // --- the slack season: clearing and building
                 float tfB = ToolFactor(b);
-                // A newly settled camp needs its first field before expanding buildings.
-                int index = b.fields.Count == 0 ? b.projects.FindIndex(project => project.what == "field") : 0;
+                // Prioritize field clearing at new or poorly provisioned villages.
+                bool scarce = b.food < b.Count * 365f / 4;
+                int index = b.fields.Count == 0 || scarce ? b.projects.FindIndex(project => project.what == "field") : 0;
                 if (index < 0) index = 0;
                 var pr = b.projects[index];
                 int take = Mathf.CeilToInt(workers.Count * .4f);
-                // Before the first crop, clearing competes directly with today's subsistence.
+                // Under pressure prioritize food work and field clearing.
                 // Keep most hands gathering while reserves are below one season.
-                if (!b.fields.Exists(field => field.cropYears > 0) && b.food < b.Count * 365f / 4)
-                    take = Mathf.Min(take, Mathf.Max(1, workers.Count / 6));
+                if (scarce)
+                    take = Mathf.Min(take, pr.what == "field" ? Mathf.Max(1, workers.Count / 6) : 0);
                 for (int k = 0; k < take && workers.Count > 0 && pr.labour > 0; k++)
                 {
                     int adult = workers.FindLastIndex(worker => worker.age >= 14);
@@ -431,14 +444,24 @@ namespace Terrarium
                 var g = PlaceBuilding(b, BuildingType.Granary, null);
                 if (g != null) b.projects.Add(new Project { what = "granary", labour = 30, site = g.pos, done = () => { Finish(b, g); } });
             }
-            // fields for the mouths to feed
-            float need = HaPerPerson * b.Count, have = FieldHa(b);
-            foreach (var p in b.projects) if (p.what == "field") have += 1;
-            if (have < need && !hasProject("field"))
+            // Plan next year's grain in rations. Resting land, depleted fields and
+            // failed crops cannot be counted as full-yield hectares. Use the same
+            // storage loss as Eat and retain the normal clearing and labor costs.
+            float daily = 0;
+            foreach (var p in b.People()) daily += p.Need;
+            float demand = StoredRations(daily, 365);
+            float supply = Mathf.Max(0, b.food - demand);
+            foreach (var f in b.fields)
+            {
+                bool planted = f.stage == FieldStage.Growing || f.stage == FieldStage.Ripe;
+                float fertility = f.fert - (planted ? .09f : 0);
+                if (fertility >= .5f) supply += f.Ha * fertility * PersonDaysPerHa;
+            }
+            if (supply < demand && !hasProject("field"))
             {
                 Household owner = null; float least = 1e9f;
                 foreach (var h in b.households) { float a = 0; foreach (var f in b.fields) if (f.owner == h) a += f.Ha; a /= Mathf.Max(1, h.members.Count); if (a < least) { least = a; owner = h; } }
-                var plan = PlanField(b, owner, Mathf.Clamp(need - have, .4f, 1.2f));
+                var plan = PlanField(b, owner, Mathf.Clamp((demand - supply) / (.9f * PersonDaysPerHa), .4f, 1.2f));
                 if (plan != null)
                 {
                     float labour = plan.Ha * (8 + 60 * plan.work);   // felling and burning off the wood takes longest

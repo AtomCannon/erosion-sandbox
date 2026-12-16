@@ -23,7 +23,8 @@ namespace Terrarium.EditorTools
         double started, measured;
         int firstDay, firstFrame, lastFrame, errors;
         bool sampling, checkDisk, resuming, provisioning;
-        int resumeDay;
+        int resumeDay, wildYears;
+        readonly List<Land> seasons = new List<Land>();
         double pausedAt;
         int traced = -1, initialDeer, initialWolves;
         ulong history = 14695981039346656037UL;
@@ -78,6 +79,9 @@ namespace Terrarium.EditorTools
                 world.SetActive(false);
                 sim = world.AddComponent<TerrariumSim>();
                 daysRequested = Option("-terrariumDays", 30, 1, 365000);
+                wildYears = Option("-terrariumWildYears", 0, 0, 100);
+                if (wildYears > 0 && daysRequested < 365)
+                    throw new ArgumentException("Wildlife replay needs a full year of observations.");
                 sim.size = Option("-terrariumSize", 256, 256, 4096);
                 if (!Mathf.IsPowerOfTwo(sim.size)) throw new ArgumentException("Size must be a power of two.");
                 sim.seed = Option("-terrariumSeed", 31415, 1, 999999);
@@ -98,7 +102,7 @@ namespace Terrarium.EditorTools
                 int expected = Array.IndexOf(args, "-terrariumExpect");
                 if (expected >= 0) expectedHistory = args[expected + 1];
                 trace = new StreamWriter("Library/TerrariumDays.csv");
-                trace.WriteLine("day,history,time,eco,plan,societyRng,wildRng,temp,people,deer,wolves,born,hunted,predated,lost,arrived,gather,fish,meat,grain,need,shortfall,spoilage,hungerLoss,crowdLoss,wolfBorn,wolfLost,wolfArrived,starved");
+                trace.WriteLine("day,history,time,eco,plan,societyRng,wildRng,temp,people,deer,wolves,born,hunted,predated,lost,arrived,gather,fish,meat,grain,need,shortfall,spoilage,hungerLoss,crowdLoss,wolfBorn,wolfLost,wolfArrived,starved,packDays,attackDays,wolfKills,longestFast,wolfStarved");
                 if (Option("-terrariumRender", 0, 0, 1) == 1)
                 {
                     var rig = new GameObject("Smoke camera");
@@ -186,6 +190,12 @@ namespace Terrarium.EditorTools
             int day = life.CompletedDays;
             if (day != traced + 1) throw new InvalidOperationException("Missing day in audit.");
             traced = day;
+            if (wildYears > 0 && day < 365 && day % 15 == 0)
+            {
+                var sample = new Land(sim);
+                if (!sample.Refresh(true)) throw new InvalidOperationException("Missing habitat snapshot.");
+                seasons.Add(sample);
+            }
             var s = life.Society;
             var w = life.Wild;
             if (day == 0)
@@ -201,6 +211,7 @@ namespace Terrarium.EditorTools
             if (initialDeer + w.deerBorn + w.deerArrived - w.deerHunted - w.deerPredated - w.deerLost != deer)
                 throw new InvalidOperationException("Deer ledger mismatch on day " + day);
             if (initialWolves + w.wolfBorn + w.wolfArrived - w.wolfLost != wolves ||
+                w.wolfStarved > w.wolfLost || w.wolfKills > w.attackDays || w.attackDays > w.packDays || w.deerPredated > w.wolfKills ||
                 (w.closedBorders && w.deerArrived + w.wolfArrived != 0) ||
                 (w.excludeWolves && wolves != 0) || w.deerHungry + w.deerCrowded > w.deerLost)
                 throw new InvalidOperationException("Wildlife ledger mismatch on day " + day);
@@ -239,7 +250,7 @@ namespace Terrarium.EditorTools
                 Number(b.food); Number(b.wood); Number(b.camp.x); Number(b.camp.y);
                 foreach (var p in b.People()) { Mix(p.id); Number(p.health); Number(p.energy); Mix((int)p.work); }
             }
-            trace.WriteLine(FormattableString.Invariant($"{day},{history:X16},{sim.SimTime:R},{life.Land.version},{life.Structures.planVersion},{s.RandomState},{w.RandomState},{sim.Climate.temp:R},{s.Population},{deer},{wolves},{w.deerBorn},{w.deerHunted},{w.deerPredated},{w.deerLost},{w.deerArrived},{s.gatheredFood:F1},{s.fishFood:F1},{s.gameFood:F1},{s.grainFood:F1},{s.requiredFood:F1},{s.missingFood:F1},{s.spoilage:F1},{w.deerHungry},{w.deerCrowded},{w.wolfBorn},{w.wolfLost},{w.wolfArrived},{s.starved}"));
+            trace.WriteLine(FormattableString.Invariant($"{day},{history:X16},{sim.SimTime:R},{life.Land.version},{life.Structures.planVersion},{s.RandomState},{w.RandomState},{sim.Climate.temp:R},{s.Population},{deer},{wolves},{w.deerBorn},{w.deerHunted},{w.deerPredated},{w.deerLost},{w.deerArrived},{s.gatheredFood:F1},{s.fishFood:F1},{s.gameFood:F1},{s.grainFood:F1},{s.requiredFood:F1},{s.missingFood:F1},{s.spoilage:F1},{w.deerHungry},{w.deerCrowded},{w.wolfBorn},{w.wolfLost},{w.wolfArrived},{s.starved},{w.packDays},{w.attackDays},{w.wolfKills},{w.longestFast},{w.wolfStarved}"));
         }
 
         void Tick()
@@ -325,6 +336,8 @@ namespace Terrarium.EditorTools
                 double elapsed = now - measured;
                 long allocated = Profiler.GetTotalAllocatedMemoryLong();
                 if (camera) Snapshot();
+                CheckEmptyHabitat();
+                if (wildYears > 0) ReplayWildlife();
                 using var graph = new MemoryStream();
                 var refs = new object[] { sim };
                 var root = life.Capture();
@@ -356,6 +369,70 @@ namespace Terrarium.EditorTools
                 else Success();
             }
             catch (Exception e) { Fail(e); }
+        }
+
+        // Negative control. In a closed valley a finite cache cannot feed
+        // a pack indefinitely. The live run and its random streams stay intact.
+        void CheckEmptyHabitat()
+        {
+            var land = new Land(sim);
+            var wild = new Wildlife(land, sim.N, sim.seed) { closedBorders = true };
+            var empty = new Society(sim, land, wild, sim.seed);
+            var pack = new Herd { species = Species.Wolf, count = 3, energy = .5f, meatDays = 3 };
+            wild.herds.Add(pack);
+            wild.Day(.5f, empty, null);
+            if (pack.meatDays != 0 || Mathf.Abs(pack.energy - .5f) > .00001f)
+                throw new InvalidOperationException("A single cached meal was not debited correctly.");
+            for (int d = 0; d < 60; d++) wild.Day(.5f, empty, null);
+            if (wild.Count(Species.Wolf) != 0 || wild.wolfStarved != 3 || wild.wolfKills != 0 ||
+                wild.wolfBorn != 0 || wild.wolfArrived != 0)
+                throw new InvalidOperationException("A pack survived without any food source.");
+        }
+
+        // This control isolates population dynamics on one repeated habitat year.
+        // No people, immigration, new GPU weather or terrain evolution. Do not
+        // advance the source world or replace depleted forage with capacity.
+        void ReplayWildlife()
+        {
+            var land = new Land(sim);
+            var wild = new Wildlife(land, sim.N, sim.seed) { closedBorders = true };
+            var empty = new Society(sim, land, wild, sim.seed);
+            using var file = new StreamWriter("Library/TerrariumWild.csv");
+            file.WriteLine("year,deer,minDeer,wolves,minWolves,ibex,born,predated,lost,hungry,wolfBorn,wolfLost,kills,attacks,packDays,longestFast,wolfStarved");
+            float dayLength = sim.Climate.yearLength / 365;
+            int deer = 0, wolves = 0;
+            for (int year = 1; year <= wildYears; year++)
+            {
+                int minimum = int.MaxValue, minPack = int.MaxValue;
+                for (int d = 0; d < 365; d++)
+                {
+                    var sample = seasons[d / 15];
+                    if (d % 15 == 0)
+                    {
+                        sample.water.CopyTo(land.water, 0); sample.slope.CopyTo(land.slope, 0);
+                        sample.height.CopyTo(land.height, 0); sample.snow.CopyTo(land.snow, 0);
+                        sample.waterDist.CopyTo(land.waterDist, 0); sample.fire.CopyTo(land.fire, 0);
+                        if (year == 1 && d == 0)
+                        {
+                            sample.forage.CopyTo(land.forage, 0);
+                            wild.Populate();
+                            deer = wild.Count(Species.Deer); wolves = wild.Count(Species.Wolf);
+                        }
+                    }
+                    int ticks = Mathf.CeilToInt((d + 1) * dayLength / TerrariumSim.DT)
+                        - Mathf.CeilToInt(d * dayLength / TerrariumSim.DT);
+                    for (int t = 0; t < ticks; t++) wild.Move(TerrariumSim.DT, dayLength);
+                    for (int i = 0; i < land.forage.Length; i++) land.RegrowForage(i, sample.forage[i]);
+                    wild.Day(sim.Climate.PhaseAt((d + 1) * (double)sim.Climate.yearLength / 365), empty, null);
+                    int count = wild.Count(Species.Deer), pack = wild.Count(Species.Wolf);
+                    if (count != deer + wild.deerBorn - wild.deerPredated - wild.deerLost ||
+                        pack != wolves + wild.wolfBorn - wild.wolfLost || wild.deerArrived + wild.wolfArrived != 0)
+                        throw new InvalidOperationException("Closed wildlife balance failed.");
+                    minimum = Math.Min(minimum, count); minPack = Math.Min(minPack, pack);
+                }
+                file.WriteLine($"{year},{wild.Count(Species.Deer)},{minimum},{wild.Count(Species.Wolf)},{minPack},{wild.Count(Species.Ibex)},{wild.deerBorn},{wild.deerPredated},{wild.deerLost},{wild.deerHungry},{wild.wolfBorn},{wild.wolfLost},{wild.wolfKills},{wild.attackDays},{wild.packDays},{wild.longestFast},{wild.wolfStarved}");
+            }
+            Debug.Log($"Repeated habitat years={wildYears} deer={deer}->{wild.Count(Species.Deer)} wolves={wolves}->{wild.Count(Species.Wolf)}");
         }
 
         string StateDigest()

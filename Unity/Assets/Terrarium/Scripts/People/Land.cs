@@ -175,6 +175,14 @@ namespace Terrarium
             return AreaHa * (4f + 22f * depth) * (.4f + .6f * clear) * cold;
         }
 
+        // Shared with the editor's seasonal habitat experiment. Regrowth replenishes
+        // the depleted stock gradually, even when a new habitat sample arrives.
+        public void RegrowForage(int i, float capacity)
+        {
+            forage[i] += (capacity - forage[i]) * (capacity > forage[i] ? .05f : .2f);
+            if (fire[i] > 1) forage[i] = 0;
+        }
+
         /// <summary>One day of regrowth for plant food and grazing; fish breed and move with the season.</summary>
         public void Day(float phase, Rng rng)
         {
@@ -184,9 +192,8 @@ namespace Terrarium
             {
                 float k = PlantCapacity(i, season);
                 plantFood[i] += (k - plantFood[i]) * (k > plantFood[i] ? .035f : .02f);
-                float f = ForageCapacity(i);
-                forage[i] += (f - forage[i]) * (f > forage[i] ? .05f : .2f);
-                if (fire[i] > 1) { plantFood[i] = 0; forage[i] = 0; }
+                RegrowForage(i, ForageCapacity(i));
+                if (fire[i] > 1) plantFood[i] = 0;
             }
             FishDay(phase, rng);
         }

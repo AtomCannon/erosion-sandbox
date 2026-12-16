@@ -10,6 +10,7 @@ def observations(path):
     with path.open(encoding="utf-8-sig", newline="") as source:
         previous = None
         causes = ("hungerLoss", "crowdLoss", "wolfBorn", "wolfLost", "wolfArrived", "starved")
+        hunt = ("packDays", "attackDays", "wolfKills", "longestFast", "wolfStarved")
         for day, row in enumerate(csv.DictReader(source)):
             if None in row or None in row.values() or int(row["day"]) != day:
                 raise ValueError(f"{path.name} has a missing or malformed day {day}")
@@ -21,6 +22,17 @@ def observations(path):
                 extended = any(key in row for key in causes)
                 if extended and not all(key in row for key in causes):
                     raise ValueError(f"{path.name} incomplete wildlife diagnostics")
+                tracking = any(key in row for key in hunt)
+                if tracking and (not extended or not all(key in row for key in hunt)):
+                    raise ValueError(f"{path.name} incomplete hunt diagnostics")
+            if tracking:
+                packs, attacks, kills, fast, deaths = (int(row[key]) for key in hunt)
+                if not (0 <= int(row["predated"]) <= kills <= attacks <= packs
+                        and 0 <= fast <= day and 0 <= deaths <= int(row["wolfLost"])):
+                    raise ValueError(f"{path.name} invalid hunt balance on day {day}")
+                for key in hunt:
+                    if previous and int(row[key]) < int(previous[key]):
+                        raise ValueError(f"{path.name} decreasing {key} on day {day}")
             if extended:
                 for key in causes:
                     if int(row[key]) < (int(previous[key]) if previous else 0):
