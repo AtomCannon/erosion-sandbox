@@ -15,6 +15,8 @@ namespace Terrarium
     public sealed partial class PeopleWorld : MonoBehaviour
     {
         public bool people = true, wildlife = true;
+        [Tooltip("Size founding camps from renewable food and space for distinct villages.")]
+        public bool fitFoundersToLand = true;
         [System.NonSerialized] public bool hideAgents;   // the strategic map shows places, not people and herds
         [Range(0, 8)] public int tribeCount = 4;     // used when a world is generated
         [Range(0, 8)] public int farmingTribes = 2;  // how many of them start as farmers
@@ -25,7 +27,11 @@ namespace Terrarium
         public Society Society { get; private set; }
         public Structures Structures { get; private set; }
         public bool Ready { get; private set; }
-        Rng rng; float lastT; float dayAcc; int day; bool waiting;
+        public int CompletedDays => day;
+        public uint LandRandomState => rng.State;
+        public float PendingDaySeconds => (float)clock.PendingSeconds;
+        public int DaysProcessedThisFrame => clock.ProcessedThisFrame;
+        Rng rng; float lastT; SeasonDayClock clock; int day; bool waiting;
 
         [StructLayout(LayoutKind.Sequential)] struct Agent { public Vector4 a, b; }
         sealed class Layer
@@ -93,7 +99,7 @@ namespace Terrarium
 
         void OnGenerated()
         {
-            Ready = false; waiting = true; day = 0; dayAcc = 0; Log.Clear(); Stats.Clear();
+            Ready = false; waiting = true; day = 0; clock = default; Log.Clear(); Stats.Clear();
             rng = new Rng(sim.seed * 31 + 7);
             Land = new Land(sim);
             Wild = new Wildlife(Land, sim.N, sim.seed);
@@ -108,10 +114,10 @@ namespace Terrarium
         public readonly List<string> Log = new List<string>();
         void Chronicle(string s)
         {
-            sim.Climate.Event(s, sim.SimTime, PlaceOf(s));
-            float ph = sim.Climate.Phase;
+            sim.Climate.Event(s, sim.LifeSeconds, PlaceOf(s));
+            float ph = sim.LifePhase;
             string season = ph < .25f ? "spring" : ph < .5f ? "summer" : ph < .75f ? "autumn" : "winter";
-            Log.Add($"Year {Mathf.FloorToInt(day / 365f) + 1}, {season}: {s}");
+            Log.Add($"Year {sim.Climate.YearAt(sim.LifeSeconds)}, {season}: {s}");
             if (Log.Count > 300) Log.RemoveAt(0);
         }
 
@@ -134,11 +140,32 @@ namespace Terrarium
             return null;
         }
 
+        // Stop a batch at the first day boundary. No subsequent tick may overtake daily work.
+        internal bool DayDue => clock.DueAfter(sim.SimTime - lastT, sim.Climate.yearLength);
+
+        internal void MoveTick(float dt)
+        {
+            float length = sim.Climate.yearLength / SeasonDayClock.DaysPerYear;
+            if (!(length > 0)) return;
+            if (wildlife) Wild.Move(dt, length);
+            if (people)
+            {
+                float part = Mathf.Clamp01((float)((clock.PendingSeconds + (sim.SimTime - lastT)) / length));
+                Society.Animate(part, dt, length);
+            }
+        }
+
         bool planAsked;
         bool AskPlan()
         {
             var st = Structures;
-            return sim.RequestPlan(data => { if (Structures == st) { st.plan = data; st.planVersion++; } });
+            return sim.RequestPlan(data =>
+            {
+                if (Structures != st) return;
+                if (data == null) { planAsked = false; return; }
+                st.plan = data;
+                st.planVersion++;
+            });
         }
 
         /// <summary>A line of numbers every fifteen days, for tuning: people, their condition, stores, herds, and the land's food.</summary>
@@ -169,7 +196,7 @@ namespace Terrarium
                 if (Land.version < 0 && !Land.Refresh(true)) return;
                 waiting = false;
                 if (wildlife) Wild.Populate();
-                if (people && tribeCount > 0) Society.Found(tribeCount, Mathf.Min(farmingTribes, tribeCount));
+                if (people && tribeCount > 0) Society.Found(tribeCount, Mathf.Min(farmingTribes, tribeCount), fitFoundersToLand);
                 Structures.Flush();
                 Ready = true; lastT = sim.SimTime;
                 History = new History();
@@ -178,32 +205,36 @@ namespace Terrarium
             }
             Land.Refresh(false);
             float dts = Mathf.Max(0, sim.SimTime - lastT); lastT = sim.SimTime;
-            float dayLen = sim.Climate.yearLength / 365f;
-            dayAcc += dts;
-            int guard = 0;
-            while (dayAcc >= dayLen && guard++ < 40)
+            float year = sim.Climate.yearLength;
+            float dayLen = year / SeasonDayClock.DaysPerYear;
+            clock.BeginFrame(dts);
+            if (sim.paused || !(dayLen > 0) || float.IsInfinity(dayLen)) return;
+            try
             {
-                dayAcc -= dayLen; day++;
-                float phase = sim.Climate.Phase;
-                Land.Day(phase, rng);
-                if (wildlife) Wild.Day(phase, Society, Chronicle);
-                if (people) Society.Day(day, phase);
-                if (day % 15 == 0) Record(phase);
-                if (day % 365 == 240) Snapshot();   // late summer, so the land shows rather than snow
-                Structures.DecayWear(day);
-                if (day % 10 == 0) AskPlan();
+                while (clock.TryConsume(year))
+                {
+                    // The remaining debt includes the fraction after the last completed day.
+                    sim.ProcessingDaySeconds = sim.SimTime - clock.PendingSeconds;
+                    day++;
+                    float phase = sim.LifePhase;
+                    Land.Day(phase, rng);
+                    if (wildlife) Wild.Day(phase, Society, Chronicle);
+                    if (people) Society.Day(day, phase);
+                    if (day % 15 == 0) Record(phase);
+                    if (day % 365 == 240) Snapshot();   // late summer, so the land shows rather than snow
+                    Structures.DecayWear(day);
+                    if (day % 10 == 0) AskPlan();
+                }
             }
+            finally { sim.ProcessingDaySeconds = null; }
+            if (clock.ProcessedThisFrame == 0) return;
             Structures.Flush();
-            // pits, shafts and spoil heaps are cut into the real ground, a few a frame
+            // Apply a bounded amount of queued ground work per daily update.
             for (int nd = 0; nd < 3 && Society.digs.Count > 0; nd++)
             {
                 var d = Society.digs[0]; Society.digs.RemoveAt(0);
                 sim.Brush(d.mode, d.metres, d.mat, d.cell.x, d.cell.y, d.radius);
             }
-            if (guard >= 40) dayAcc = 0;   // far behind (huge speed): skip rather than stall the frame
-            float dayFrac = Mathf.Repeat(sim.SimTime / dayLen, 1f);
-            if (wildlife) Wild.Move(dts, dayLen);
-            if (people) Society.Animate(dayFrac, dts, dayLen);
         }
 
         // ---------------------------------------------------------------- drawing

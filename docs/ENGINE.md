@@ -16,7 +16,9 @@ A real landscape works on time scales from seconds (a flood wave) to millennia (
 
 Glaciers use the landscape clock capped at 20x, because ice flow needs short steps to stay stable.
 
-The water clock takes one step every rendered frame. The step length adapts, up to 0.15 s, so motion stays smooth at every speed. Slow processes run on a separate tick about twice per simulated second.
+The water clock uses fixed 0.15 s simulation steps. The frame budget controls how many run. Each step updates weather, water, derived maps, atmosphere and motion in a stable order. Slow processes run about twice per simulated second. Physical time waits for the initial maps and founding, pending ecology and planning requests and daily decisions. Air readback can overlap independent ticks up to the next sample or potential lightning lookup. A single GPU pass now writes both physical heights and the atmosphere and display map. Only the display surface tapers glacier margins. Under load the achieved speed can fall. At 1× only about 6.7 distinct physical states are available each second. Smooth observation at that speed will need presentation interpolation.
+
+Ecology and air samples now follow simulation time. New components default to 6 s for ecology and 2 s for air. The ecology interval is serialized, so older scenes can retain a different value. Record it when comparing runs. Clock checks and the daily history comparison are described in the [Phase 0 record](../PHASE_0.md).
 
 The atmosphere runs as a 3x time-lapse of the water clock, so a storm crosses the map in a few minutes at 1x. Its rain reaches the ground at real intensities: 1 to 10 mm/h in steady rain and up to about 50 mm/h in the heaviest convective cells.
 
@@ -150,7 +152,7 @@ The atmosphere runs as a 3x time-lapse of the water clock, so a storm crosses th
 
 ## 8. Fauna
 
-Not yet. Animals and fish are planned as their own milestone, after people.
+Deer and ibex graze, move, reproduce and lose animals. Wolves search, chase, feed and recruit. People hunt and fish. Land tracks fish stocks and grazing separately from human plant food. See [wildlife mechanics](#wildlife) and the [coupled deer investigation](../PHASE_0.md#coupled-deer-investigation). Species-specific age structure, genetics and detailed habitat preferences remain future work.
 
 ## 9. Disturbance
 
@@ -175,3 +177,29 @@ All systems share the same grids every step, so the brief's feedback loops run i
 - Glacial retreat exposes moraine, which dams a lake, which can burst in an outburst flood.
 
 The hover readout names the zone at any point from what the simulation grew there: nival, scree and talus, alpine tundra, treeline ecotone, subalpine or montane conifer forest, broadleaf forest, riparian woodland, wetland, peat bog, lake, glacier, burn scar. Nothing tells the simulation where any zone belongs.
+
+## Checkpoint state
+
+The v2 engine payload preserves native texture values, including flow, the current atmosphere, microclimate and structures. The latest air and ecology observations are saved separately because they can lag their source. The graph preserves the living world's land and planning versions, food and wildlife counters, clocks, unfinished work and random streams. Settle pending readbacks before graph capture. On resume rebuild bedrock from the seed and regenerate derived heights, then restore the graph and upload field data. Resuming must not advance a day or force a new environmental sample.
+
+Older v1 engine payloads reconstruct missing flux, atmosphere, microclimate and samples. They cannot recover precision already lost. The container header version and engine payload version are independent. The version check protects the new reader. Keep older software away from new saves because the old loader ignored the engine version. See [continuation tests](../PHASE_0.md#continuation-and-scaling-investigation).
+
+## Food stocks and predator dynamics
+
+These are provisional simulation rules. See the [closed-world trials](../PHASE_0.md#predator-and-harvest-investigation) for their calibration and limits.
+
+### Stored food and field decisions
+
+- Daily demand is the sum of the current residents' age-specific needs. Before eating, settled stores retain 0.9993 of the prior stock, with existing improvements for pottery. The conservative starting stock for D days at daily demand R and retention q is R × (q^(-D) − 1) / (1 − q). The planner uses unmodified q even when pots reduce loss.
+- At spring planning, count food already stored against consumption through the next two harvest windows and a month of delay. Leave depleted or surplus plots fallow. When planning clearance, account for the fertility cost of planted land, the next season's usable area and stock beyond a year. A project costs labor and must find real terrain. Planning does not credit future grain to inventory.
+- A village with less than a quarter-year of food by headcount can keep a small crew clearing fields. Other construction waits. Gathering for storage stops when provisions reach the smaller of the projected reserve and 180 days. Requests for hospitality begin within a month of running out and can recur after ten days. Donors re-evaluate their own needs and relations on delivery. A request can fail.
+
+### Wildlife
+
+- Grazers draw from the occupied block and its eight neighbors, take at most half the current stock from each and stop when fed. As energy falls from 0.7 to 0.3, food availability increasingly outweighs travel cost and staying put. Ibex retain the original 0.25 recruitment potential and cubic density penalty.
+- Deer range capacity is 15 animals per km² times the smoothed grazing index relative to 0.5. The index starts at 0.5 and moves 8% toward a fresh mean every 30 days. The current bounds of 0.3 and 0.8 imply 9–24 deer per km². They constrain the estimate, never the actual count. An initially high founder density and a later drop in forage can cause an early decline.
+- Spring deer recruitment uses crowding c = deer divided by estimated capacity. Before energy limits the rate is max(0, 0.32 − (0.32 − r)c³), with r = (1 − 0.0003)^−365 − 1. At c = 1 the potential covers one year of ordinary background turnover in expectation. There is no allowance for losses to predators or hunger. The rate falls to zero near c = 1.16. This provisional response still needs validation across other landscapes.
+- For each herd, apply that rate to surviving animals and multiply by clamp(1.3 × energy, 0, 1). Carry fractional counts through that spring day's herd traversal, starting with 0.5 so the whole cohort rounds to the nearest animal. This preserves the expected total to within half a calf even when herds fragment. Which herd receives the next whole calf still depends on traversal order. No deferred births, new random stream or additional saved fields are required.
+- Packs reassess herds within 2.5 km, follow actual movement and require a live animal within 600 m to attempt a kill. Cooperation has diminishing returns and hungry wolves can make another approach during the day. Each successful attack removes one animal. In model units a deer provides 45 wolf-days and an ibex 28. One day consumes 0.05 reserve units per wolf. Reserve capacity is 1.2. Remains can provide at most five additional days of food or ten in deep snow. A pack without cached meat starts searching when reserves drop below clamp(24 + 5 − 45 / pack size, 10, 17) days. Small packs have more room for the next carcass that way. The lower bound leaves time for unsuccessful searches.
+- At zero reserves each animal contributes one wolf-day of exposure per day. The first starvation death requires an average of twelve days per animal. Remove a lost member's exposure and, after a starvation death, subtract twelve additional wolf-days from the survivors' total, down to zero. Continuing exposure can cost another member once the average returns to twelve. Positive reserves clear exposure. Background mortality accumulates separately using the existing grazer hazard of 0.0003 per animal-day, increased by territorial pressure. Spring recruitment requires a pair, reserves and unoccupied territory under the existing 12 km² per wolf assumption. Pups share existing reserves. No population floor or automatic food grant applies. The open-world migration rule is separate.
+- Pack reserves, food stocks, fasting, loss accumulators and diagnostic counters travel in the existing graph. Old graphs default newly added fields to zero. A new build can alter an old world's future. Survival under these assumptions does not validate real-world rates.

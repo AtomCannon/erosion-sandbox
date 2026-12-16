@@ -1014,7 +1014,11 @@ void Derive(uint3 id : SV_DispatchThreadID)
                 if (C[cl(p + dir * r)].x < 0.5) { shown = min(shown, (r - 0.5) * uCell * 0.42 * length(float2(dir))); break; }
         }
     }
-    float h = ground(p) + shown;
+    // Keep the full physical ice thickness in the neighbour cache.
+    float bed = ground(p);
+    float surface = bed + ice;
+    oHs[p] = float2(surface, surface + w.x);
+    float h = bed + shown;
     oD[p] = float4(h + L2[p].w * SnowDepth, h + w.x, (s.x + s.y * 0.45 + s.z * 0.15) / max(w.x, 0.08), w.w);
 }
 

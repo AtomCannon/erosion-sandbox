@@ -104,6 +104,8 @@ namespace Terrarium
         readonly Land land; readonly Wildlife wild; readonly TerrariumSim sim; readonly Rng rng;
         int nextId;
         public int births, deaths, starved;
+        public uint RandomState => rng.State;
+        public double gatheredFood, fishFood, gameFood, grainFood, requiredFood, missingFood, spoilage;
         [NonSerialized] public Action<string> chronicle;
 
         public Society(TerrariumSim sim, Land land, Wildlife wild, int seed) { this.sim = sim; this.land = land; this.wild = wild; rng = new Rng(seed * 13 + 5); }
@@ -112,7 +114,7 @@ namespace Terrarium
         public int Population { get { int c = 0; foreach (var t in tribes) c += t.Count; return c; } }
         public int BandCount { get { int c = 0; foreach (var t in tribes) c += t.bands.Count; return c; } }
         float R() => rng.Next();
-        float Years => sim.SimTime / sim.Climate.yearLength;
+        float Years => (float)(sim.LifeSeconds / sim.Climate.yearLength);
         int BlocksFor(float metres) => Mathf.Max(2, Mathf.RoundToInt(metres / land.BlockM));
 
         // ---------------------------------------------------------------- founding
@@ -122,11 +124,18 @@ namespace Terrarium
             new Color(.58f, .34f, .62f), new Color(.20f, .62f, .62f), new Color(.82f, .45f, .55f), new Color(.55f, .50f, .42f)
         };
 
-        public void Found(int tribeCount, int farmingTribes = 0)
+        public void Found(int tribeCount, int farmingTribes = 0, bool fitToLand = true)
         {
             tribes.Clear(); births = deaths = starved = 0; relations.Clear(); journeys.Clear();
             int G = land.G;
             var taken = new List<Vector2>();
+            // A family starts with two adults, dependents and sometimes an elder.
+            // Allow 3.25 adult rations per household-day including dependents.
+            // Budget one lean season of storage loss at the dried food rate.
+            int foragers = Mathf.Max(1, tribeCount - farmingTribes);
+            double kept = Math.Pow(DriedRetention, SeasonDayClock.DaysPerYear / 4.0);
+            int families = Mathf.Max(1, (int)(land.AnnualWildFood() * kept /
+                (SeasonDayClock.DaysPerYear * 3.25 * foragers)));
             for (int t = 0; t < tribeCount; t++)
             {
                 var tr = new Tribe { id = t, name = Names.Tribe(rng), color = Palette[t % Palette.Length] };
@@ -148,19 +157,25 @@ namespace Terrarium
                 Reveal(tr, land.Index(home), BlocksFor(7000));
                 tribes.Add(tr);
                 int homeBlock = land.Index(home);
-                for (int b = 0; b < 2; b++)
+                // Avoid putting a second village on top of the first if its search
+                // radius cannot fit on the map. The old founding pattern remains a stress fixture.
+                int bands = fitToLand && ((!tr.farming && families < 8) ||
+                    (sim.N - 1) * TerrariumSim.CellSize * Mathf.Sqrt(2) < 2500) ? 1 : 2;
+                for (int b = 0; b < bands; b++)
                 {
                     var band = new Band { tribe = tr };
                     int at = b == 0 ? land.Index(home) : tr.farming ? FarmSite(tr, band, land.Index(home), BlocksFor(5000), BlocksFor(2500)) : BestCamp(tr, band, land.Index(home), BlocksFor(5000), BlocksFor(2500));
+                    if (at < 0 && fitToLand && b > 0) { BeginCulture(tr, homeBlock); break; }
                     if (at < 0) at = land.Index(home);
                     band.camp = land.Center(at) + new Vector2(R() - .5f, R() - .5f) * land.Cells * .5f;
                     band.name = BandName(tr, band, at);
                     int hh = 4 + (int)(R() * 3);
+                    if (fitToLand && !tr.farming) hh = Mathf.Min(hh, families / bands);
                     for (int h = 0; h < hh; h++) band.households.Add(NewFamily(band));
                     foreach (var p in band.People()) p.pos = band.camp + p.jitter;
                     band.food = band.Count * 45;   // what is left of the winter stores
                     tr.bands.Add(band);
-                    if (b == 1) BeginCulture(tr, homeBlock);
+                    if (b == bands - 1) BeginCulture(tr, homeBlock);
                     if (tr.farming) { Settle(tr, band, at, true); band.food = band.Count * 170; foreach (var p in band.People()) if (p.age >= 12) p.knows |= Tech.Pottery; tr.techs |= Tech.Pottery; }   // last year's grain, to see them to harvest
                 }
             }
@@ -245,14 +260,16 @@ namespace Terrarium
         int BestCamp(Tribe t, Band self, int around, int radius, int minDist)
         {
             int G = land.G, x0 = around % G, y0 = around / G, best = -1; float bs = -1e9f;
-            bool winter = sim.Climate.Phase > .66f;
+            bool winter = sim.LifePhase > .66f;
             for (int s = 0; s < 90; s++)
             {
                 float a = R() * 6.283f, r = minDist + R() * Mathf.Max(1, radius - minDist);
                 int x = x0 + Mathf.RoundToInt(Mathf.Cos(a) * r), y = y0 + Mathf.RoundToInt(Mathf.Sin(a) * r);
                 if (!land.Inside(x, y)) continue;
                 int i = y * G + x; if (!t.known[i]) continue;
-                float sc = CampScore(t, self, i, winter) - r * .02f;
+                float score = CampScore(t, self, i, winter);
+                if (score <= -50) continue;
+                float sc = score - r * .02f;
                 if (sc > bs) { bs = sc; best = i; }
             }
             return best;
@@ -298,7 +315,7 @@ namespace Terrarium
                 {
                     if (o == poor || o.moving) continue;
                     float on = 0; foreach (var p in o.People()) on += p.Need;
-                    float s = o.food - on * 40;                    // keep forty days for themselves
+                    float s = o.food - (o.settled ? Reserve(o, on, sim.LifePhase) : on * 40);
                     if (s > spare && Vector2.Distance(o.camp, poor.camp) < 30000 / 6f) { spare = s; rich = o; }
                 }
                 if (rich == null) continue;
@@ -311,22 +328,42 @@ namespace Terrarium
             }
         }
 
+        const float GrainRetention = .9993f;
+
+        // Stores are depleted by spoilage before each meal. Sum the geometric
+        // series backwards to budget the initial stock for a given eating period.
+        static float StoredRations(float daily, float days) =>
+            daily * (Mathf.Pow(GrainRetention, -days) - 1) / (1 - GrainRetention);
+
+        static float Reserve(Band b, float need, float phase)
+        {
+            if (!b.settled) return need * 300;
+            // Protect the lean season plus a month against a late harvest.
+            // Until a substantial crop is actually growing, keep a full year.
+            float crop = 0;
+            foreach (var f in b.fields)
+                if (f.stage == FieldStage.Growing || f.stage == FieldStage.Ripe)
+                    crop += f.Ha * f.fert * f.health * PersonDaysPerHa;
+            float days = phase < .66f && crop >= need * 180 ? (.66f - phase) * 365 + 30 : 365;
+            return StoredRations(need, days);
+        }
+
         /// <summary>Starving people go begging: a village of another people with a full granary may spare grain,
-        /// the more readily the less warlike it is. Each tribe asks at most once a season.</summary>
+        /// the more readily the less warlike it is. Allow time for a reply before asking again.</summary>
         void SeekHospitality(Tribe t, int day)
         {
-            if (day - t.lastBegged < 40) return;
+            if (day - t.lastBegged < 10) return;
             foreach (var poor in t.bands)
             {
                 if (poor.moving) continue;
                 float need = 0; foreach (var p in poor.People()) need += p.Need;
-                if (need <= 0 || poor.food > need * 2) continue;
+                if (need <= 0 || poor.food > need * 30) continue;
                 Band host = null; float best = 0;
                 foreach (var o in AllBands)
                 {
                     if (o.tribe == t || !o.settled) continue;
                     float on = 0; foreach (var p in o.People()) on += p.Need;
-                    float spare = o.food - on * 300;                // they keep most of a year's bread
+                    float spare = o.food - Reserve(o, on, sim.LifePhase);
                     float d = Vector2.Distance(o.camp, poor.camp) * 6f / 1000f;
                     if (spare <= 0 || d > 20) continue;
                     var ro = Rel(t, o.tribe); if (ro.war) continue;
@@ -335,7 +372,6 @@ namespace Terrarium
                 }
                 if (host == null) continue;
                 t.lastBegged = day;
-                float hn = 0; foreach (var p in host.People()) hn += p.Need;
                 var r = Rel(t, host.tribe);
                 if (!r.met) { r.met = true; r.metDay = day; r.standing = 0; }
                 var h2 = host; var pb = poor;
@@ -343,7 +379,10 @@ namespace Terrarium
                 Send(JourneyKind.Begging, poor, host, poor.camp, host.camp, 2, true, () =>
                 {
                     if (R() > refuse) { r.standing = Mathf.Max(-1, r.standing - .15f); Note(r, $"The {h2.name} turned away the starving {pb.name}"); return; }
-                    float give = Mathf.Max(0, Mathf.Min((h2.food - hn * 300) * .3f, need * 60));
+                    if (h2.Count == 0 || pb.Count == 0 || r.war) return;
+                    float hn = 0; foreach (var p in h2.People()) hn += p.Need;
+                    float give = Mathf.Max(0, Mathf.Min((h2.food - Reserve(h2, hn, sim.LifePhase)) * .3f, need * 60));
+                    if (give <= 0) return;
                     h2.food -= give; pb.food += give;
                     r.standing = Mathf.Min(1, r.standing + .2f);
                     Note(r, $"The {h2.name} gave grain to the starving {pb.name}");
@@ -382,7 +421,9 @@ namespace Terrarium
             return c0 + new Vector2(R() - .5f, R() - .5f) * land.Cells;
         }
 
-        const int GatherR = 2, FishR = 3;              // blocks: about 6 ha of thicket, or 300 m of river either way
+        // The original 2/3-block patches were calibrated on a 48 m grid.
+        int GatherR => Mathf.Max(1, Mathf.RoundToInt(96f / land.BlockM));
+        int FishR => Mathf.Max(1, Mathf.RoundToInt(144f / land.BlockM));
         const float GatherFrac = .08f, FishFrac = .05f;   // share of the patch one person can take in a day
 
         void BandDay(Tribe t, Band b, int day, float phase, bool winter, float yrs)
@@ -424,12 +465,18 @@ namespace Terrarium
             float tf = ToolFactor(b);
             int rg = BlocksFor(2200), rf = BlocksFor(2800);
             // a forager works a patch of several hectares in a day, and a fisher a reach of river or shore
-            int gatherAt = BestSpot(t, land.plantFood, here, rg, out _);
-            int fishAt = BestSpot(t, land.fish, here, rf, out _);
-            float gatherStock = gatherAt >= 0 ? land.SumAround(land.plantFood, gatherAt, GatherR) : 0;
-            float fishStock = fishAt >= 0 ? land.SumAround(land.fish, fishAt, FishR) : 0;
-            Herd game = wild.Nearest(b.camp, 6500 / 6f, true);
+            int gatherAt = BestSpot(t, land.plantFood, here, rg, GatherR, out float gatherStock);
+            int fishAt = BestSpot(t, land.fish, here, rf, FishR, out float fishStock);
             float need = 0; foreach (var p in b.People()) need += p.Need;
+            // Once grain covers the season, stop stripping wild patches for stores
+            // that will spoil. Field work, wood, building and crafts still proceed.
+            // A village that can feed itself until harvest should leave nearby
+            // wild stocks to foragers. Keep the annual grain budget for planting.
+            bool provisioned = b.settled && b.food >= Mathf.Min(Reserve(b, need, phase), need * 180);
+            // A fresh carcass is costly to carry and store. Scarce, wary game is harder to encounter.
+            Herd game = b.food < need * 30 ? wild.Nearest(b.camp, 6500 / TerrariumSim.CellSize, true) : null;
+            float encounter = game == null ? 0 : Mathf.Clamp01(game.count / 12f) *
+                (1 - .5f * Mathf.Clamp01(game.fear)) / (1 + Vector2.Distance(b.camp, game.pos) * TerrariumSim.CellSize / 2500f);
             float woodNeed = winter ? 1.2f : phase > .55f ? .6f : .25f;
             int woodWorkers = b.wood < 30 * woodNeed ? Mathf.Max(1, workers.Count / 8) : 0;
             float ind = .75f + .5f * t.T(Trait.Industry), sea = (.6f + .8f * t.T(Trait.Seafaring)) * ((t.techs & Tech.Boats) != 0 ? 1.35f : 1);   // boats reach the deeper water
@@ -441,14 +488,25 @@ namespace Terrarium
                 // expected returns, person-days of food
                 float eg = gatherAt >= 0 ? Mathf.Min(gatherStock * GatherFrac, 3.5f) * (.5f + p.skill) * ind : 0;
                 float ef = fishAt >= 0 ? Mathf.Min(fishStock * FishFrac, 3f) * (.4f + p.skill) * ind * sea * (land.snow[fishAt] > .5f ? .5f : 1) : 0;
-                float eh = (game != null && !youth && hunters < 5) ? .1f * Wildlife.Meat(game.species) / 4f * (.4f + p.skill) * (1 - .5f * Mathf.Clamp01(game.fear)) * Mathf.Clamp01(game.count / 12f) : 0;   // a few stragglers are not worth the walk
+                float eh = (game != null && !youth && hunters < 5) ? .1f * Wildlife.Meat(game.species) / 4f * (.4f + p.skill) * encounter : 0;   // a few stragglers are not worth the walk
                 if (woodWorkers > 0 && !youth) { p.work = Work.Wood; p.site = b.camp + Jitter() * 25; woodWorkers--; continue; }
+                if (provisioned) continue;
                 if (youth) { eg *= .5f; ef *= .5f; }
                 float m = Mathf.Max(eg, Mathf.Max(ef, eh)) * (.85f + R() * .3f);
                 if (m <= .05f) continue;
                 if (eh >= m * .95f && eh >= eg && eh >= ef) { p.work = Work.Hunt; p.quarry = game; hunters++; }
-                else if (ef >= eg) { p.work = Work.Fish; p.site = FishSite(fishAt, (p.knows & Tech.Boats) != 0); }
-                else { p.work = Work.Gather; p.site = land.Center(gatherAt) + new Vector2(R() - .5f, R() - .5f) * land.Cells * 1.5f; }
+                else if (fishAt >= 0 && ef >= eg)
+                {
+                    p.work = Work.Fish;
+                    p.site = FishSite(fishAt, (p.knows & Tech.Boats) != 0);
+                    fishStock = Mathf.Max(0, fishStock - ef);
+                }
+                else if (gatherAt >= 0)
+                {
+                    p.work = Work.Gather;
+                    p.site = land.Center(gatherAt) + new Vector2(R() - .5f, R() - .5f) * land.Cells * 1.5f;
+                    gatherStock = Mathf.Max(0, gatherStock - eg);
+                }
             }
             // --- the day's take
             float gathered = 0, fished = 0, hunted = 0, sk = 0;
@@ -467,9 +525,10 @@ namespace Terrarium
             if (hunters > 0 && game != null && game.count > 0)
             {
                 float pHit = 1 - Mathf.Pow(1 - .08f * (sk / hunters + .3f), hunters);   // most days the hunters come home empty-handed
-                pHit *= 1 - .5f * Mathf.Clamp01(game.fear);
+                pHit *= encounter;
                 if (R() < pHit)
                 {
+                    if (game.species == Species.Deer) wild.deerHunted++;
                     game.count--; hunted = Wildlife.Meat(game.species);
                     game.fear = 1; game.fearFrom = b.camp; b.huntPressure += .35f;
                     foreach (var p in workers) if (p.work == Work.Hunt) p.skill = Mathf.Min(1, p.skill + .004f);
@@ -477,6 +536,7 @@ namespace Terrarium
             }
             brought = gathered + fished + hunted;
             b.lastYield = workers.Count > 0 ? brought / workers.Count : 0;
+            gatheredFood += gathered; fishFood += fished; gameFood += hunted;
             b.food += brought;
             // the hearth, and the chance it gets away in a dry summer
             b.wood = Mathf.Max(0, b.wood - woodNeed);
@@ -490,7 +550,10 @@ namespace Terrarium
             Notice(t, b, workers, day);
 
             // --- farmers settle down; foragers move camp when the land nearby is worked out, or with the season
-            if (!b.settled && t.farming && st?.plan != null && day - b.lastEval >= 12)
+            // Knowledge of farming alone cannot feed a camp through winter. Retain mobility
+            // until there is a sowing window or enough stored food to reach spring.
+            bool canPrepare = phase < .25f || b.food >= need * (1 - phase + .02f) * 365f;
+            if (!b.settled && t.farming && canPrepare && st?.plan != null && day - b.lastEval >= 12)
             {
                 b.lastEval = day;
                 int to = FarmSite(t, b, here, BlocksFor(5000), 0);
@@ -521,7 +584,7 @@ namespace Terrarium
             }
         }
 
-        int BestSpot(Tribe t, float[] f, int around, int r, out float stock)
+        int BestSpot(Tribe t, float[] f, int around, int r, int patch, out float stock)
         {
             int G = land.G, x0 = around % G, y0 = around / G, best = -1; float bs = 0; stock = 0;
             for (int s = 0; s < 40; s++)
@@ -530,8 +593,10 @@ namespace Terrarium
                 int x = x0 + Mathf.RoundToInt(Mathf.Cos(a) * rr), y = y0 + Mathf.RoundToInt(Mathf.Sin(a) * rr);
                 if (!land.Inside(x, y)) continue;
                 int i = y * G + x; if (!t.known[i]) continue;
-                float v = f[i] / (1 + rr * .04f);
-                if (v > bs) { bs = v; best = i; stock = f[i]; }
+                if (f[i] <= 0) continue;
+                float available = land.SumAround(f, i, patch);
+                float v = available / (1 + rr * land.BlockM / 1200f);
+                if (v > bs) { bs = v; best = i; stock = available; }
             }
             return best;
         }
@@ -556,12 +621,25 @@ namespace Terrarium
             }
         }
 
+        const float DriedRetention = .998f;
+
         void Eat(Band b, bool winter)
         {
             float need = 0; foreach (var p in b.People()) need += p.Need;
-            float keep = b.settled ? .9993f : winter ? .998f : .994f;    // grain keeps; dried nuts and smoked meat keep; fresh food spoils
+            float keep = b.settled ? GrainRetention : winter ? DriedRetention : .994f;    // grain keeps; dried nuts and smoked meat keep; fresh food spoils
             keep = Mathf.Lerp(keep, 1, Mathf.Clamp01(b.goods[(int)Good.Pots] / Mathf.Max(1, b.Count)) * .5f);   // sealed jars halve the losses
+            // A foraging camp can maintain a drying fire for stores beyond a week.
+            // One hearth-day of wood tends 1,000 stored ration-days for one day.
+            // Protect heating fuel first. Unprocessed stock still spoils at the fresh rate.
+            if (!b.settled && !winter && need > 0 && b.food > 7 * need)
+            {
+                float dried = Mathf.Min(b.food - 7 * need, Mathf.Max(0, b.wood - 2) * 1000f);
+                b.wood -= dried / 1000f;
+                keep = Mathf.Lerp(keep, Mathf.Max(keep, DriedRetention), dried / b.food);
+            }
+            spoilage += b.food * (1 - keep);
             b.food *= keep;
+            requiredFood += need; missingFood += Mathf.Max(0, need - b.food);
             float ratio = need > 0 ? Mathf.Clamp01(b.food / need) : 1;
             b.food = Mathf.Max(0, b.food - need);
             bool cold = winter && b.wood <= .1f;

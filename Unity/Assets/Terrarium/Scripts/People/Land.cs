@@ -6,7 +6,7 @@ namespace Terrarium
 {
     /// <summary>
     /// What people and animals can know about the land, on the 256² ecology grid (one block is 8 cells,
-    /// 48 m, on a 2048² world). Rebuilt from the simulation's half-second summaries, so everything that
+    /// 48 m, on a 2048² world). Rebuilt from scheduled physical-time summaries, so everything that
     /// lives here reacts to the real water, snow, plants, fire and ground underneath.
     /// Also holds the food that grows on the land for foragers and grazers, which the simulation does
     /// not track: wild plant food (berries, nuts, roots) and grazing.
@@ -57,7 +57,7 @@ namespace Terrarium
         /// <summary>Copy the latest summaries. Returns false if nothing new has arrived.</summary>
         public bool Refresh(bool first)
         {
-            if (sim.Eco == null || sim.Eco3 == null || sim.Eco4 == null || sim.Eco5 == null) return false;
+            if (sim.EcoVersion == 0 || sim.Eco == null || sim.Eco3 == null || sim.Eco4 == null || sim.Eco5 == null) return false;
             if (sim.EcoVersion == version) return false;
             version = sim.EcoVersion;
             int n = G * G;
@@ -89,10 +89,14 @@ namespace Terrarium
             return true;
         }
 
+        [System.NonSerialized] Queue<int> waterQueue;
+
         // breadth-first distance to open water, in blocks (capped at 40)
         void WaterDistance()
         {
-            int n = G * G; var q = new Queue<int>();
+            int n = G * G;
+            var q = waterQueue ??= new Queue<int>(n);
+            q.Clear();
             for (int i = 0; i < n; i++) { waterDist[i] = IsShallowWater(i) ? 0 : 99; if (waterDist[i] == 0) q.Enqueue(i); }
             while (q.Count > 0)
             {
@@ -111,13 +115,26 @@ namespace Terrarium
         // ---------------------------------------------------------------- wild food
         // Plant food a forager can gather, in person-days per hectare at its peak in late summer:
         // berry and hazel thickets and oak mast are rich, grassland roots and seeds poor, dark conifer forest poorest.
-        float PlantCapacity(int i)
+        float PlantCapacity(int i, float season)
         {
             if (IsWater(i) || fire[i] > 1) return 0;
-            float season = SeasonFood(sim.Climate.Phase);
             float warm = Mathf.Clamp01((MeanTempAt(i) + 2) / 8f);
             return AreaHa * warm * season * (shrub[i] * 26f + broad[i] * 18f + grass[i] * 3f + conifer[i] * 1.5f) * (1 - .8f * snow[i]);
         }
+        // Estimate renewable person-days for founding only. Reserve half of peak plant
+        // stocks for seasonal inaccessibility and competing use. Fish growth is logistic.
+        public double AnnualWildFood()
+        {
+            double seasons = 0, plants = 0, fishery = 0;
+            for (int d = 0; d < 365; d++) seasons += SeasonFood(d / 365f);
+            for (int i = 0; i < G * G; i++)
+            {
+                plants += PlantCapacity(i, 1);
+                fishery += FishCapacity(i);
+            }
+            return plants * seasons * .035 * .5 + fishery * (.8 / 4 + .0005 * 365);
+        }
+
         // grazing index: fresh grass and browse, none under deep snow
         float ForageCapacity(int i)
         {
@@ -137,10 +154,11 @@ namespace Terrarium
 
         void SeedFood()
         {
+            float season = SeasonFood(sim.LifePhase);
             int n = G * G;
             for (int i = 0; i < n; i++)
             {
-                plantFood[i] = PlantCapacity(i);
+                plantFood[i] = PlantCapacity(i, season);
                 forage[i] = ForageCapacity(i);
                 // fish: lakes and slow rivers with clear cold water carry most
                 fish[i] = IsShallowWater(i) ? FishCapacity(i) * .8f : 0;
@@ -157,17 +175,25 @@ namespace Terrarium
             return AreaHa * (4f + 22f * depth) * (.4f + .6f * clear) * cold;
         }
 
+        // Shared with the editor's seasonal habitat experiment. Regrowth replenishes
+        // the depleted stock gradually, even when a new habitat sample arrives.
+        public void RegrowForage(int i, float capacity)
+        {
+            forage[i] += (capacity - forage[i]) * (capacity > forage[i] ? .05f : .2f);
+            if (fire[i] > 1) forage[i] = 0;
+        }
+
         /// <summary>One day of regrowth for plant food and grazing; fish breed and move with the season.</summary>
         public void Day(float phase, Rng rng)
         {
+            float season = SeasonFood(phase);
             int n = G * G;
             for (int i = 0; i < n; i++)
             {
-                float k = PlantCapacity(i);
+                float k = PlantCapacity(i, season);
                 plantFood[i] += (k - plantFood[i]) * (k > plantFood[i] ? .035f : .02f);
-                float f = ForageCapacity(i);
-                forage[i] += (f - forage[i]) * (f > forage[i] ? .05f : .2f);
-                if (fire[i] > 1) { plantFood[i] = 0; forage[i] = 0; }
+                RegrowForage(i, ForageCapacity(i));
+                if (fire[i] > 1) plantFood[i] = 0;
             }
             FishDay(phase, rng);
         }
@@ -181,7 +207,8 @@ namespace Terrarium
             {
                 if (!IsShallowWater(i)) { fish[i] *= .5f; continue; }
                 float k = FishCapacity(i);
-                fish[i] += .8f / 365f * fish[i] * (1 - fish[i] / Mathf.Max(k, .01f)) + .0005f * k;
+                float growth = .8f / 365f * fish[i] * (1 - fish[i] / Mathf.Max(k, .01f)) + .0005f * k;
+                fish[i] = Mathf.Max(0, fish[i] + growth);
                 // spawning beds: clean gravel in flowing water, the year's young appear in late spring
                 if (phase > .22f && phase < .23f && mat[i] == 2 && turbid[i] < .08f) fish[i] += .15f * k;
                 if (!run && !drift && rng.Next() > .1f) continue;

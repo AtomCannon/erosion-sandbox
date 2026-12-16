@@ -249,8 +249,10 @@ namespace Terrarium
             Person Take(Work w, Vector2 site)
             {
                 if (spare <= 0 || workers.Count == 0) return null;
-                var p = workers[workers.Count - 1]; if (p.age < 14) return null;
-                workers.RemoveAt(workers.Count - 1); spare--;
+                int adult = workers.FindLastIndex(worker => worker.age >= 14);
+                if (adult < 0) return null;
+                var p = workers[adult];
+                workers.RemoveAt(adult); spare--;
                 p.work = w; p.site = site; return p;
             }
 

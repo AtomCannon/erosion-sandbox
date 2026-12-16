@@ -26,7 +26,28 @@ namespace Terrarium
         public float[] Data { get; private set; }   // last readback: vapour, cloud, rain, lift per air cell
         public float MeanRain { get; private set; }  // mm/h over the map
         public float RainCover { get; private set; } // share of the map under rain
-        bool pending; float timer;
+        public bool Pending { get; private set; }
+        int generation;
+        float timer;
+        const float SampleInterval = 2f;
+
+        // Lightning reads the most recent sample. Do not cross its next use or skip a sample.
+        internal bool CanAdvance(float dt, float strikeTimer) =>
+            !Pending || (timer + dt < SampleInterval && strikeTimer > dt);
+
+        internal void Save(System.IO.BinaryWriter w)
+        {
+            w.Write(WeatherTime); w.Write(Offset.x); w.Write(Offset.y); w.Write(timer);
+            w.Write(MeanRain); w.Write(RainCover);
+            TerrariumSim.SaveSample(w, Data);
+        }
+
+        internal void Load(System.IO.BinaryReader r)
+        {
+            WeatherTime = r.ReadSingle(); Offset = new Vector2(r.ReadSingle(), r.ReadSingle()); timer = r.ReadSingle();
+            MeanRain = r.ReadSingle(); RainCover = r.ReadSingle();
+            Data = TerrariumSim.LoadSample(r, M);
+        }
 
         public Atmosphere()
         {
@@ -52,7 +73,7 @@ namespace Terrarium
             t.SetPixelData(px, 0); t.Apply(false, false);
             Graphics.CopyTexture(t, a); Graphics.CopyTexture(t, b);
             Object.Destroy(t);
-            WeatherTime = 0; Offset = Vector2.zero; Data = null; pending = false; MeanRain = 0; RainCover = 0;
+            WeatherTime = 0; Offset = Vector2.zero; Data = null; Pending = false; generation++; timer = 0; MeanRain = 0; RainCover = 0;
         }
 
         /// <summary>Advance the weather by dt seconds of the water clock.</summary>
@@ -87,14 +108,15 @@ namespace Terrarium
                 cs.Dispatch(kAir, g, g, 1);
                 i ^= 1;
             }
-            timer += Time.unscaledDeltaTime;
-            if (timer > .5f && !pending)
+            timer += dt;
+            if (timer >= SampleInterval && !Pending)
             {
-                timer = 0; pending = true;
+                timer -= SampleInterval; Pending = true; int request = generation;
                 AsyncGPUReadback.Request(Cur, 0, r =>
                 {
-                    pending = false;
-                    if (r.hasError) return;
+                    if (generation != request) return;
+                    Pending = false;
+                    if (r.hasError) { Debug.LogError("Atmosphere readback failed."); return; }
                     var d = r.GetData<float>();
                     if (Data == null || Data.Length != d.Length) Data = new float[d.Length];
                     d.CopyTo(Data);
@@ -115,14 +137,14 @@ namespace Terrarium
         }
 
         /// <summary>The air cell (in map cells) with the strongest convective rain, or false if none.</summary>
-        public bool StormCell(int N, out Vector2 cell)
+        public bool StormCell(int N, Rng rng, out Vector2 cell)
         {
             cell = default;
             if (Data == null) return false;
             float best = 0;
             for (int t = 0; t < 400; t++)
             {
-                int c = Random.Range(0, M * M);
+                int c = Mathf.Min(M * M - 1, (int)(rng.Next() * M * M));
                 float score = Data[c * 4 + 2] * Mathf.Max(0, Data[c * 4 + 3] - .8f);
                 if (score > best) { best = score; cell = new Vector2((c % M + .5f) * N / M, (c / M + .5f) * N / M); }
             }

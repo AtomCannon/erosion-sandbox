@@ -11,8 +11,8 @@ namespace Terrarium
     /// fire, the atmosphere and the climate. Everything heavy runs in compute shaders; the CPU only
     /// reads small summaries back asynchronously, so the frame never waits on the GPU.
     ///
-    /// Time: the water runs at real time times <see cref="speed"/>, with a step every rendered frame
-    /// (the step length adapts, up to <see cref="DT"/>), so motion is smooth at any speed. Slow
+    /// Time: speed controls how many fixed steps are due. A frame may run zero or more steps
+    /// of length <see cref="DT"/>. Slow
     /// processes run on a slower tick. Seasons follow the climate's year, and the land itself (rock,
     /// soil, forests, glaciers) evolves <see cref="landscapeTime"/> times faster than the seasons.
     /// </summary>
@@ -57,10 +57,16 @@ namespace Terrarium
         public float gwGain = 20;
 
         [Header("Ecology readback")]
-        public float ecoInterval = 1.5f;
+        [Tooltip("Seconds of simulated time between ecological samples.")]
+        public float ecoInterval = 6f;
 
         public int N { get; private set; }
         public float SimTime { get; private set; }
+
+        // A daily decision may be older than the latest physical sample. Keep GPU time intact.
+        internal double? ProcessingDaySeconds { get; set; }
+        internal double LifeSeconds => ProcessingDaySeconds ?? SimTime;
+        internal float LifePhase => Climate.PhaseAt(LifeSeconds);
         public WorldState World { get; private set; }
         public float Relief => relief;
         public Climate Climate { get; } = new Climate();
@@ -96,7 +102,19 @@ namespace Terrarium
         RenderTexture F, D, E, E2, E3, E4, E5, Hs, Tm;
         Texture2D G1, G2, G3;
         readonly Vector4[] springs = new Vector4[8];
-        float ecoTimer; bool ecoPending; int stepCount;
+        float ecoTimer;
+        int ecoPending, generation;
+        double requestedSeconds, physicalTime;
+        PeopleWorld living;
+
+        void ResetPacing()
+        {
+            requestedSeconds = 0;
+            physicalTime = SimTime;
+            strikeTimer = 0;
+            iceSeenAt = -999;
+            living = GetComponent<PeopleWorld>();
+        }
         float relief = 20;   // highest ground above the sea
         float slowAcc, microTimer, upTot, strikeTimer;
         Vector4 ignite;
@@ -131,7 +149,7 @@ namespace Terrarium
         bool started;
         void Start() { started = true; Generate(); }   // after every component has subscribed to Generated
 
-        void OnDisable() { ReleaseAll(); Air?.Dispose(); Air = null; }
+        void OnDisable() { generation++; ReleaseAll(); Air?.Dispose(); Air = null; }
 
         void ReleaseAll()
         {
@@ -177,6 +195,7 @@ namespace Terrarium
         /// <summary>Every texture and buffer the engine runs on, sized for the current world.</summary>
         void Allocate()
         {
+            generation++;
             ReleaseAll();
             N = size;
             L1 = MakePP(N); L2 = MakePP(N); W = MakePP(N); S = MakePP(N); P = MakePP(N); V = MakePP(N); Q = MakePP(N);
@@ -214,8 +233,9 @@ namespace Terrarium
             Upload(L1.Cur, World.L1); Upload(L2.Cur, World.L2); Upload(W.Cur, World.W); Upload(Q.Cur, World.Q);
             Clear(S.Cur); Clear(St); Clear(F); Clear(P.Cur); Clear(O.Cur); Clear(X.Cur); Clear(C.Cur); Clear(Tm);
             tide = World.tide; wave = World.wave;
-            SimTime = 0; Eco = null; Eco2 = null; Eco3 = null; Eco4 = null; Eco5 = null; EcoVersion = 0; ecoPending = false; ecoTimer = 0;
+            SimTime = 0; Eco = null; Eco2 = null; Eco3 = null; Eco4 = null; Eco5 = null; EcoVersion = 0; ecoPending = 0; ecoTimer = 0;
             slowAcc = 0; upTot = 0; microTimer = 0; ignite = Vector4.zero;
+            ResetPacing();
             Climate.Reset(seed);
             Air.Reset(Climate.rh, Climate.temp);
             SetUniforms(DT);
@@ -231,9 +251,8 @@ namespace Terrarium
             Heights();
             // let the water find its level before the first frame: flows, lakes and springs settle
             for (int i = 0; i < SettleSteps; i++) Step(DT, settling: true);
-            Derive();
             Micro();
-            SimTime = 0;
+            physicalTime = SimTime = 0;
             Derive();
             RequestEco();
             PublishGlobals();
@@ -245,7 +264,6 @@ namespace Terrarium
         void Update()
         {
             if (L1 == null) return;
-            float frameDt = Mathf.Min(Time.deltaTime, 0.1f);
             // Frame budget: at high speeds the simulation takes whatever the frame rate can spare above
             // minFps, and no more. Each step costs about the same, so a few fewer steps a frame keeps the
             // picture fluid for only a small loss of speed. Uses a smoothed frame time so one-off hitches
@@ -255,31 +273,33 @@ namespace Terrarium
             if (smoothDt > 1f / minFps) budget = Mathf.Max(1, budget * .96f);
             else if (smoothDt < 1f / (minFps + 12f)) budget = Mathf.Min(maxStepsPerFrame, budget + .25f);
             budget = Mathf.Min(budget, maxStepsPerFrame);
-            // Speed is a multiple of real time: at 1 the water moves exactly as fast as real water.
-            // There is a step every frame, as long as it needs to be (up to DT), so the water, waves
-            // and erosion move smoothly at any speed instead of jumping a fixed step at a time.
-            float dt = 0;
-            if (paused) StepsThisFrame = 0;
-            else
+            // Wall time controls pacing only. The same ordered ticks run at every render rate.
+            // Limit unserved speed requests under load. Already simulated time is never discarded.
+            int limit = Mathf.Max(1, Mathf.FloorToInt(budget));
+            bool hasLife = living && living.isActiveAndEnabled;
+            StepsThisFrame = 0;
+            if (!paused && (!hasLife || living.Ready))
             {
-                float want = speed * Mathf.Min(Time.unscaledDeltaTime, .1f);
-                StepsThisFrame = Mathf.Clamp(Mathf.CeilToInt(want / DT - 1e-4f), 1, Mathf.Max(1, Mathf.FloorToInt(budget)));
-                dt = Mathf.Min(DT, want / StepsThisFrame);
+                requestedSeconds = System.Math.Min((maxStepsPerFrame + 1) * (double)DT,
+                    requestedSeconds + speed * (double)Mathf.Min(Time.unscaledDeltaTime, .1f));
+                while (requestedSeconds >= DT && StepsThisFrame < limit &&
+                    ecoPending == 0 && !planPending && Air.CanAdvance(DT, strikeTimer) && (!hasLife || !living.DayDue))
+                {
+                    requestedSeconds -= DT;
+                    Climate.Step(DT, SimTime, N, landscapeTime);
+                    Lightning(DT);
+                    Step(DT, false);
+                    Air.Step(DT, this);
+                    Climate.Animate(DT);
+                    if (hasLife) living.MoveTick(DT);
+                    StepsThisFrame++;
+                    microTimer += DT;
+                    if (microTimer >= 80) { microTimer -= 80; Micro(); }
+                    ecoTimer += DT;
+                    if (ecoTimer >= Mathf.Max(DT, ecoInterval)) { ecoTimer = 0; RequestEco(); }
+                }
             }
-            flowRate = Mathf.Lerp(flowRate, StepsThisFrame * dt / Mathf.Max(1e-3f, Time.unscaledDeltaTime), .1f);
-            if (StepsThisFrame > 0)
-            {
-                Climate.Step(dt * StepsThisFrame, SimTime, N, landscapeTime);
-                Lightning(dt * StepsThisFrame);
-                for (int i = 0; i < StepsThisFrame; i++) Step(dt, false);
-                Derive();
-                Air.Step(dt * StepsThisFrame, this);
-            }
-            Climate.Animate(frameDt);
-            microTimer += Time.unscaledDeltaTime;
-            if (microTimer > 20) { microTimer = 0; Micro(); }
-            ecoTimer += Time.unscaledDeltaTime;
-            if (ecoTimer >= ecoInterval && !ecoPending) { ecoTimer = 0; RequestEco(); }
+            flowRate = Mathf.Lerp(flowRate, StepsThisFrame * DT / Mathf.Max(1e-3f, Time.unscaledDeltaTime), .1f);
             PublishGlobals();
         }
 
@@ -292,9 +312,9 @@ namespace Terrarium
             if (strikeTimer > 0) return;
             // strikes that can start a fire are rare: about one storm in this many seconds over a 12 km valley,
             // fewer over a smaller map (a 3 km map gets a sixteenth as many)
-            strikeTimer = (40 + UnityEngine.Random.value * 80) * Mathf.Pow(2048f / Mathf.Max(256, N), 2);
-            if (Air.StormCell(N, out var cell))
-                ignite = new Vector4(cell.x + UnityEngine.Random.Range(-20f, 20f), cell.y + UnityEngine.Random.Range(-20f, 20f), 2.5f, 1);
+            strikeTimer = (40 + Climate.weather.Next() * 80) * Mathf.Pow(2048f / Mathf.Max(256, N), 2);
+            if (Air.StormCell(N, Climate.weather, out var cell))
+                ignite = new Vector4(cell.x + (Climate.weather.Next() * 40 - 20), cell.y + (Climate.weather.Next() * 40 - 20), 2.5f, 1);
         }
 
         void SetUniforms(float dt)
@@ -387,11 +407,12 @@ namespace Terrarium
             if (St == null || planPending) return false;
             Bind(kPlan); cs.SetTexture(kPlan, "oPlan", PlanRT);
             cs.Dispatch(kPlan, Groups, Groups, 1);
-            planPending = true; int n = N;
+            planPending = true; int request = generation;
             AsyncGPUReadback.Request(PlanRT, 0, req =>
             {
+                if (request != generation) return;
                 planPending = false;
-                if (req.hasError || n != N) return;
+                if (req.hasError) { Debug.LogError("Planning readback failed."); done(null); return; }
                 done(req.GetData<byte>().ToArray());
             });
             return true;
@@ -433,9 +454,12 @@ namespace Terrarium
             // 5. slow processes, a couple of times per simulated second
             slowAcc += dt;
             if (slowAcc >= SlowTick || settling) { Slow(slowAcc, settling); slowAcc = 0; }
-            // 6. cache terrain and water-surface heights for the next step's neighbour reads
-            Heights();
-            SimTime += dt;
+            // The normal tick writes physics heights and the atmosphere/view map in one pass.
+            // During initial settling, only the height cache is needed.
+            if (settling) Heights(); else Derive();
+            // Avoid accumulating single-precision rounding error over years of short ticks.
+            physicalTime += dt;
+            SimTime = (float)physicalTime;
         }
 
         void Slow(float acc, bool settling)
@@ -451,7 +475,7 @@ namespace Terrarium
             cs.SetFloat("uK", Mathf.Min(1, .85f * acc / .3f));
             cs.Dispatch(kThermal, g, g, 1);
             L1.Swap(); L2.Swap(); C.Swap(); X.Swap(); V.Swap();
-            if (settling) { Heights(); return; }
+            if (settling) return;
             // weathering, karst, uplift, snow, glacier balance, permafrost, soils, fire, plants
             float lyrs = acc / Climate.yearLength * landscapeTime;
             float slip = Climate.pendingSlip; Climate.pendingSlip = 0;
@@ -495,7 +519,11 @@ namespace Terrarium
 
         void Derive()
         {
-            Bind(kDerive); cs.SetTexture(kDerive, "oD", D);
+            // This kernel writes Hs, so do not bind it as an input here.
+            cs.SetTexture(kDerive, "L1", L1.Cur); cs.SetTexture(kDerive, "L2", L2.Cur);
+            cs.SetTexture(kDerive, "C", C.Cur); cs.SetTexture(kDerive, "W", W.Cur);
+            cs.SetTexture(kDerive, "S", S.Cur);
+            cs.SetTexture(kDerive, "oHs", Hs); cs.SetTexture(kDerive, "oD", D);
             cs.Dispatch(kDerive, Groups, Groups, 1);
         }
 
@@ -510,14 +538,13 @@ namespace Terrarium
             cs.SetInt("uMode", mode); cs.SetInt("uMat", material);
             cs.Dispatch(kBrush, Groups, Groups, 1);
             L1.Swap(); L2.Swap(); W.Swap();
-            Heights();
             Derive();
         }
 
         GraphicsBuffer iceMaxBuf; readonly uint[] zero1 = new uint[1];
-        float iceSeenAt = -999;   // real time when ice was last seen anywhere on the map
+        float iceSeenAt = -999;   // simulation time of the most recent ice sample
         /// <summary>True while there is glacier ice somewhere (or was in the last minute): otherwise the glacier substeps are skipped.</summary>
-        public bool IceAnywhere => Time.realtimeSinceStartup - iceSeenAt < 60f;
+        public bool IceAnywhere => SimTime - iceSeenAt < 60f;
 
         void RequestEco()
         {
@@ -528,50 +555,45 @@ namespace Terrarium
             cs.SetTexture(kEco, "oE4", E4); cs.SetTexture(kEco, "oE5", E5);
             int g = (EcoSize + 7) / 8;
             cs.Dispatch(kEco, g, g, 1);
-            ecoPending = true;
-            int n = N;
+            // Publish all five grids together. A late callback from an earlier world cannot
+            // complete this generation's request, even when both maps have the same dimensions.
+            int request = generation;
+            ecoPending = 6;
+            bool failed = false;
+            void Complete(bool error)
+            {
+                failed |= error;
+                if (--ecoPending != 0) return;
+                if (failed) { Debug.LogError("Ecology readback failed, retrying."); RequestEco(); }
+                else EcoVersion++;
+            }
             AsyncGPUReadback.Request(iceMaxBuf, req =>
             {
-                if (req.hasError) return;
-                if (System.BitConverter.Int32BitsToSingle((int)req.GetData<uint>()[0]) > 0) iceSeenAt = Time.realtimeSinceStartup;
+                if (request != generation) return;
+                if (!req.hasError && System.BitConverter.Int32BitsToSingle((int)req.GetData<uint>()[0]) > 0)
+                    iceSeenAt = SimTime;
+                Complete(req.hasError);
             });
-            AsyncGPUReadback.Request(E, 0, req =>
+            void Read(RenderTexture texture, float[] target, Action<float[]> publish)
             {
-                ecoPending = false;
-                if (req.hasError || n != N || E == null) return;
-                var data = req.GetData<float>();
-                if (Eco == null || Eco.Length != data.Length) Eco = new float[data.Length];
-                data.CopyTo(Eco);
-                EcoVersion++;
-            });
-            AsyncGPUReadback.Request(E2, 0, req =>
-            {
-                if (req.hasError || n != N || E2 == null) return;
-                var data = req.GetData<float>();
-                if (Eco2 == null || Eco2.Length != data.Length) Eco2 = new float[data.Length];
-                data.CopyTo(Eco2);
-            });
-            AsyncGPUReadback.Request(E3, 0, req =>
-            {
-                if (req.hasError || n != N || E3 == null) return;
-                var data = req.GetData<float>();
-                if (Eco3 == null || Eco3.Length != data.Length) Eco3 = new float[data.Length];
-                data.CopyTo(Eco3);
-            });
-            AsyncGPUReadback.Request(E4, 0, req =>
-            {
-                if (req.hasError || n != N || E4 == null) return;
-                var data = req.GetData<float>();
-                if (Eco4 == null || Eco4.Length != data.Length) Eco4 = new float[data.Length];
-                data.CopyTo(Eco4);
-            });
-            AsyncGPUReadback.Request(E5, 0, req =>
-            {
-                if (req.hasError || n != N || E5 == null) return;
-                var data = req.GetData<float>();
-                if (Eco5 == null || Eco5.Length != data.Length) Eco5 = new float[data.Length];
-                data.CopyTo(Eco5);
-            });
+                AsyncGPUReadback.Request(texture, 0, req =>
+                {
+                    if (request != generation) return;
+                    if (!req.hasError)
+                    {
+                        var data = req.GetData<float>();
+                        if (target == null || target.Length != data.Length) target = new float[data.Length];
+                        data.CopyTo(target);
+                        publish(target);
+                    }
+                    Complete(req.hasError);
+                });
+            }
+            Read(E, Eco, v => Eco = v);
+            Read(E2, Eco2, v => Eco2 = v);
+            Read(E3, Eco3, v => Eco3 = v);
+            Read(E4, Eco4, v => Eco4 = v);
+            Read(E5, Eco5, v => Eco5 = v);
         }
 
         /// <summary>Mean plant cover around a cell: grass, shrubs, broadleaf, conifer (0..1 each).</summary>
