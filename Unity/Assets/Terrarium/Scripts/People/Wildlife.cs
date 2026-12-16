@@ -36,6 +36,8 @@ namespace Terrarium
 
         public Wildlife(Land land, int N, int seed) { this.land = land; this.N = N; rng = new Rng(seed * 7 + 11); }
 
+        [NonSerialized] public int deerBorn, deerHunted, deerPredated, deerLost, deerArrived;
+        public uint RandomState => rng.State;
         public int Count(Species s) { int c = 0; foreach (var h in herds) if (h.species == s) c += h.count; return c; }
 
         public void Populate()
@@ -133,12 +135,16 @@ namespace Terrarium
                 float fed = need > 0 ? got / need : 1;
                 h.energy = Mathf.Clamp01(h.energy + .05f * (fed - .45f) - (winter ? .008f * land.snow[here] : 0));
                 // hunger and cold kill the weak
+                int before = h.count;
                 float crowd = h.species == Species.Deer ? crowdDeer : crowdIbex;
                 if (h.energy < .3f && rng.Next() < .25f) h.count -= Mathf.Max(1, Mathf.RoundToInt(h.count * .03f));
                 if (rng.Next() < .0003f * h.count * (1 + 3 * Mathf.Max(0, crowd - 1))) h.count--;   // old age, accidents, disease: about one in ten a year, more when crowded
                 if (crowd > 1.2f && rng.Next() < .02f * (crowd - 1.2f)) h.count -= Mathf.Max(1, Mathf.RoundToInt(h.count * .1f));   // a hard spell thins an overcrowded herd
+                if (h.species == Species.Deer) deerLost += before - Mathf.Max(0, h.count);
+                before = h.count;
                 // the calves: crowding and a poor summer mean fewer
                 if (birth) h.count += Mathf.RoundToInt(h.count * (h.species == Species.Deer ? .32f : .25f) * Mathf.Clamp01(h.energy * 1.3f) * Mathf.Clamp01(1.25f - crowd));
+                if (h.species == Species.Deer) deerBorn += h.count - before;
                 // big herds split
                 if (h.count > (h.species == Species.Deer ? 32 : 20))
                 {
@@ -151,7 +157,7 @@ namespace Terrarium
             // newcomers wander in from the wider land when numbers run low
             if (phase > .3f && phase < .3f + 1f / 365f)
             {
-                if (Count(Species.Deer) < km2 * 2) { int i = EdgeBlock(); if (i >= 0) { Spawn(Species.Deer, land.Center(i), 8); chronicle?.Invoke("Red deer wandered in from beyond the hills"); } }
+                if (Count(Species.Deer) < km2 * 2) { int i = EdgeBlock(); if (i >= 0) { Spawn(Species.Deer, land.Center(i), 8); deerArrived += 8; chronicle?.Invoke("Red deer wandered in from beyond the hills"); } }
                 if (Count(Species.Wolf) < 3 && rng.Next() < .5f) { int i = EdgeBlock(); if (i >= 0) { Spawn(Species.Wolf, land.Center(i), 3); chronicle?.Invoke("A wolf pack came over the passes"); } }
             }
         }
@@ -203,6 +209,7 @@ namespace Terrarium
                 w.target = w.prey.target + new Vector2(rng.Next() - .5f, rng.Next() - .5f) * 10;   // head them off where they are going
                 if (w.energy < 1f && Vector2.Distance(w.prey.pos, w.pos) < 600 && rng.Next() < .6f * Mathf.Clamp01(w.count / 4f) * (1.5f - w.prey.energy) * Mathf.Clamp01(w.prey.count / 6f) * (1 + land.snow[land.Index(w.prey.pos)]))   // deer flounder in deep snow
                 {
+                    if (w.prey.species == Species.Deer) deerPredated++;
                     w.prey.count--; w.prey.fear = 1; w.prey.fearFrom = w.pos;
                     w.energy = Mathf.Min(1.2f, w.energy + 4.5f / Mathf.Max(1, w.count));
                 }

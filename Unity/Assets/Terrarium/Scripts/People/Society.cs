@@ -104,6 +104,8 @@ namespace Terrarium
         readonly Land land; readonly Wildlife wild; readonly TerrariumSim sim; readonly Rng rng;
         int nextId;
         public int births, deaths, starved;
+        public uint RandomState => rng.State;
+        [NonSerialized] public double gatheredFood, fishFood, gameFood, grainFood, requiredFood, missingFood, spoilage;
         [NonSerialized] public Action<string> chronicle;
 
         public Society(TerrariumSim sim, Land land, Wildlife wild, int seed) { this.sim = sim; this.land = land; this.wild = wild; rng = new Rng(seed * 13 + 5); }
@@ -470,6 +472,7 @@ namespace Terrarium
                 pHit *= 1 - .5f * Mathf.Clamp01(game.fear);
                 if (R() < pHit)
                 {
+                    if (game.species == Species.Deer) wild.deerHunted++;
                     game.count--; hunted = Wildlife.Meat(game.species);
                     game.fear = 1; game.fearFrom = b.camp; b.huntPressure += .35f;
                     foreach (var p in workers) if (p.work == Work.Hunt) p.skill = Mathf.Min(1, p.skill + .004f);
@@ -477,6 +480,7 @@ namespace Terrarium
             }
             brought = gathered + fished + hunted;
             b.lastYield = workers.Count > 0 ? brought / workers.Count : 0;
+            gatheredFood += gathered; fishFood += fished; gameFood += hunted;
             b.food += brought;
             // the hearth, and the chance it gets away in a dry summer
             b.wood = Mathf.Max(0, b.wood - woodNeed);
@@ -561,7 +565,9 @@ namespace Terrarium
             float need = 0; foreach (var p in b.People()) need += p.Need;
             float keep = b.settled ? .9993f : winter ? .998f : .994f;    // grain keeps; dried nuts and smoked meat keep; fresh food spoils
             keep = Mathf.Lerp(keep, 1, Mathf.Clamp01(b.goods[(int)Good.Pots] / Mathf.Max(1, b.Count)) * .5f);   // sealed jars halve the losses
+            spoilage += b.food * (1 - keep);
             b.food *= keep;
+            requiredFood += need; missingFood += Mathf.Max(0, need - b.food);
             float ratio = need > 0 ? Mathf.Clamp01(b.food / need) : 1;
             b.food = Mathf.Max(0, b.food - need);
             bool cold = winter && b.wood <= .1f;

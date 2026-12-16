@@ -23,6 +23,9 @@ namespace Terrarium.EditorTools
         double started, measured;
         int firstDay, firstFrame, lastFrame, errors;
         bool sampling, checkDisk;
+        int traced = -1, initialDeer;
+        ulong history = 14695981039346656037UL;
+        StreamWriter trace;
         string result;
         System.Collections.IEnumerator diskCheck;
 
@@ -83,6 +86,9 @@ namespace Terrarium.EditorTools
                 // Hold physical time fixed until both asynchronous maps and the founders are ready.
                 sim.paused = true;
                 life = world.AddComponent<PeopleWorld>();
+                life.people = Option("-terrariumPeople", 1, 0, 1) != 0;
+                trace = new StreamWriter("Library/TerrariumDays.csv");
+                trace.WriteLine("day,history,time,eco,plan,societyRng,wildRng,temp,people,deer,wolves,born,hunted,predated,lost,arrived,gather,fish,meat,grain,need,shortfall,spoilage");
                 if (Option("-terrariumRender", 0, 0, 1) == 1)
                 {
                     var rig = new GameObject("Smoke camera");
@@ -110,6 +116,7 @@ namespace Terrarium.EditorTools
         {
             EditorApplication.update -= Tick;
             Application.logMessageReceived -= OnLog;
+            trace?.Dispose();
             Debug.LogException(e);
             EditorApplication.Exit(1);
         }
@@ -156,6 +163,32 @@ namespace Terrarium.EditorTools
 
         static string Average(double ms, int count) => count > 0 ? (ms / count).ToString("F3") : "unavailable";
 
+        void TraceDay()
+        {
+            if (traced == life.CompletedDays) return;
+            int day = life.CompletedDays;
+            if (day != traced + 1) throw new InvalidOperationException("Missing day in audit.");
+            traced = day;
+            var s = life.Society;
+            var w = life.Wild;
+            int deer = w.Count(Species.Deer), wolves = w.Count(Species.Wolf);
+            if (day == 0) initialDeer = deer;
+            if (initialDeer + w.deerBorn + w.deerArrived - w.deerHunted - w.deerPredated - w.deerLost != deer)
+                throw new InvalidOperationException("Deer ledger mismatch on day " + day);
+            // Stable ordered fingerprint of sampled outcomes. Excludes real time, visuals and frame counters.
+            void Mix(int v) => history = unchecked((history ^ (uint)v) * 1099511628211UL);
+            void Number(float v) => Mix(BitConverter.SingleToInt32Bits(v));
+            Mix(day); Mix((int)s.RandomState); Mix((int)w.RandomState);
+            Mix(s.births); Mix(s.deaths); Mix(s.starved); Number(sim.Climate.temp);
+            foreach (var h in w.herds) { Mix(h.id); Mix(h.count); Number(h.energy); Number(h.pos.x); Number(h.pos.y); }
+            foreach (var b in s.AllBands)
+            {
+                Number(b.food); Number(b.wood); Number(b.camp.x); Number(b.camp.y);
+                foreach (var p in b.People()) { Mix(p.id); Number(p.health); Number(p.energy); Mix((int)p.work); }
+            }
+            trace.WriteLine(FormattableString.Invariant($"{day},{history:X16},{sim.SimTime:R},{life.Land.version},{life.Structures.planVersion},{s.RandomState},{w.RandomState},{sim.Climate.temp:R},{s.Population},{deer},{wolves},{w.deerBorn},{w.deerHunted},{w.deerPredated},{w.deerLost},{w.deerArrived},{s.gatheredFood:F1},{s.fishFood:F1},{s.gameFood:F1},{s.grainFood:F1},{s.requiredFood:F1},{s.missingFood:F1},{s.spoilage:F1}"));
+        }
+
         void Tick()
         {
             try
@@ -170,6 +203,7 @@ namespace Terrarium.EditorTools
                 }
                 if (!life || !life.Ready || lastFrame == Time.frameCount) return;
                 lastFrame = Time.frameCount;
+                TraceDay();
                 if (!sampling)
                 {
                     startingPopulation = life.Society.Population - life.Society.births + life.Society.deaths;
@@ -216,6 +250,7 @@ namespace Terrarium.EditorTools
                 if (Time.frameCount - pausedFrame < 3) return;
                 var ids = Audit(life.Society);
 
+                trace.Dispose();
                 double elapsed = now - measured;
                 long allocated = Profiler.GetTotalAllocatedMemoryLong();
                 if (camera) Snapshot();
@@ -243,7 +278,7 @@ namespace Terrarium.EditorTools
                     $"starved={life.Society.starved} cpuFrameMs={Average(cpuMs, cpuSamples)} gpuFrameMs={Average(gpuMs, gpuSamples)} " +
                     $"frames={Time.frameCount - firstFrame} seconds={elapsed:F3} days/s={days / elapsed:F2} " +
                     $"people={life.Society.Population} deer={life.Wild.Count(Species.Deer)} " +
-                    $"allocatedMiB={allocated / 1048576} graphBytes={graph.Length}";
+                    $"allocatedMiB={allocated / 1048576} graphBytes={graph.Length} history={history:X16}";
                 if (checkDisk) diskCheck = CheckDisk(ids);
                 else Success();
             }

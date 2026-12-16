@@ -351,7 +351,7 @@ namespace Terrarium
                         if (f.work >= 1)
                         {
                             float yield = f.Ha * PersonDaysPerHa * f.fert * f.health * (1 - .4f * Mathf.Clamp01(sim.Climate.dryYear)) * (1 + (ToolFactor(b) - 1) * .6f);   // metal sickles and hoes help a little
-                            b.food += yield; b.harvest += yield;
+                            b.food += yield; b.harvest += yield; grainFood += yield;
                             f.stage = FieldStage.Stubble; f.work = -1; f.growth = 0; f.cropYears++;
                             f.fert = Mathf.Max(0, f.fert - .09f); f.health = 1;
                             reaping.Remove(f);

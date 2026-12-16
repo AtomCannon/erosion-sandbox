@@ -6,6 +6,7 @@ namespace Terrarium
     public sealed class Rng
     {
         uint s;
+        public uint State => s;
         public Rng(int seed) { s = (uint)seed; if (s == 0) s = 1; }
         public float Next()
         {
