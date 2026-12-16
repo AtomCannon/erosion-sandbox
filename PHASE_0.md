@@ -1,6 +1,6 @@
 # Phase 00 | Simulation baseline and integrity
 
-**In progress.** Read [Vision](docs/VISION.md), [Roadmap](docs/ROADMAP.md) and the [Earth system map](docs/ENGINE.md). The release goal is 0.2, spanning phases 00 and 01.
+**In progress.** Start with the [latest results and replay instructions](#current-validation-and-handoff). The dated entries below preserve earlier experiments. Read [Vision](docs/VISION.md), [Roadmap](docs/ROADMAP.md) and the [Earth system map](docs/ENGINE.md). The release goal is 0.2, spanning phases 00 and 01.
 
 ## Starting point
 
@@ -94,3 +94,47 @@ In the inhabited baseline, 27 founders plus one calf were lost to 23 human hunts
 The first full 1,095-day comparison at 256² seed 31415 produced byte-identical daily CSVs with no camera at 400× and with a camera at 180×. Both small seeds finished with zero recorded low-energy deaths. On 512² seed 27182 the run still recorded 32. Two neighboring bands that learned to farm late in the year had no food by day 365. A different founding village had started with zero hectares. Site selection could rank an invalid location highest if all candidates were invalid. A new village could also assign 40% of available hands to building immediately before winter, without ever harvesting a crop.
 
 The follow-up rejects unusable sites in the search, lets mobile bands wait for a planting window or enough winter stores, and limits non-harvest building labor while the first crop and a season of reserves are both missing. First sowing still needs land, labor and time. No grain is issued when knowledge spreads.
+
+## Current validation and handoff
+
+Use the isolated [batch setup](#reproduction) above. All final runs below use the revised source at `898cedb`, the River delta coast scenario, a 6 s ecology interval, 12 maximum ticks per frame and freshly generated worlds. These settings are part of the experiment. A matching seed by itself is insufficient. Keep the same build, shader platform, world parameters and input events.
+
+**Replay procedure.** Run the following commands in separate editor processes. Copy `Library/TerrariumDays.csv` to `first.csv` before starting the next test and to `second.csv` afterward. The optional Python 3 utility needs only the standard library. The expected fingerprint belongs to this build and test environment. For an intentional model revision, compare two fresh traces before adopting a new reference.
+
+```text
+Unity -batchmode -projectPath "<test host>" -executeMethod Terrarium.EditorTools.SimulationSmoke.Run -terrariumSize 256 -terrariumDays 1095 -terrariumSpeed 400 -terrariumSeed 31415 -terrariumRender 0 -logFile "<first log>"
+Unity -batchmode -projectPath "<test host>" -executeMethod Terrarium.EditorTools.SimulationSmoke.Run -terrariumSize 256 -terrariumDays 1095 -terrariumSpeed 180 -terrariumSeed 31415 -terrariumRender 1 -terrariumExpect 47753924757E36BA -logFile "<second log>"
+python tools/compare_phase0.py first.csv second.csv
+```
+
+The [comparison tool](tools/compare_phase0.py) reports the first differing day and fields and independently checks row counts, cumulative quantities and deer balance. It flagged the original day-one time and temperature discrepancy. For controls, run with `-terrariumCrowded 1` to retain two founding camps per tribe, or `-terrariumPeople 0` for wildlife alone. Neither option changes fertility, mortality or harvest rates. The runtime test exits nonzero on an accounting error or an expected fingerprint mismatch. Demographic outcomes have no prescribed pass count.
+
+### Three-year results
+
+The last column measures unmet demand in adult daily rations. Low energy counts deaths for which the model recorded energy below 0.3. The three default starts are separate scenarios. The crowded run retains the original placement pattern so changes to founding conditions can be distinguished from changes to daily behavior.
+
+| Grid and seed | Start + births − deaths = end | Low energy | Deer start → end | Unmet / required |
+|---|---|---:|---|---|
+| 256² 31415, earlier baseline | 150 + 11 − 116 = 45 | 106 | 27 → 0 | 10,737.6 / 55,111.9 |
+| 256² 31415, default | 45 + 14 − 3 = 56 | 0 | 27 → 20 | 0 / 43,972.7 |
+| 256² 16180, default | 52 + 8 − 6 = 54 | 0 | 41 → 26 | 0 / 46,347.4 |
+| 512² 27182, default | 83 + 20 − 7 = 96 | 0 | 114 → 47 | 83.5 / 80,281.2 |
+| 256² 31415, crowded | 150 + 10 − 121 = 39 | 104 | 27 → 7 | 7,633.5 / 60,044.5 |
+
+The 512² shortage accrued on 19 days from day 440 to 471, about 0.104% of all ration demand. Neither 256² default recorded a deficit. All three default deer balances closed with **zero immigration**. Seed 31415 had six births, one hunt and 12 other losses. Seed 16180 had no births, one hunt and 14 other losses. Seed 27182 had 21 births, seven hunts and 81 other losses. These small domains had no resident packs. Deer survival here does not establish long-run stability, especially for the seed with zero recruitment.
+
+**Do not attribute the survival difference to daily rules alone.** The original 150-person stress setup still had a substantial food deficit of 12.71% and severe mortality. There were fewer survivors than the earlier baseline. The preceding intermediate version recorded 94 low-energy deaths in this stress case. The final revision recorded 104. Fitting initial households to food and space is central to the default result. A previously crowded world remains vulnerable. No user save was modified.
+
+### Repeatability and limits
+
+The final 256² seed 31415 comparison matched all 1,096 observations byte for byte across 400× camera-free and 180× rendered runs. The cumulative fingerprint was 47753924757E36BA. The CSV SHA-256 was ae74f96acc5e1d0a3c22b398f1600920b772d05c769922d204372198e5931c0e. The recorded rates were 50.00 and 26.74 simulation days/s respectively. The camera-free 512² run reached 26.17 days/s. Runtime now pays for fixed tick ordering and more frequent readbacks. Measure the cost against matched starts before optimizing. The render still shows speckling near the outer water edge.
+
+Clock and calendar checks, the weather isolation test, graph checks, replacement safety, the earlier 1,095-day graph and a new 3,145,409-byte compressed save passed. The comparison utility rejected an altered deer balance and a truncated interval. Exact continuation after loading a compressed save is unproven. Half precision layers, reset atmospheric state and transient scheduling state remain relevant. Cross-platform and cross-GPU bit identity are also unproven.
+
+Two controls on the build immediately before the final farm-site and labor changes provide context. A 256² no-human run kept 21 deer through three years with six births and 12 other losses. A 1024² run with resident wolves had 172 + 8 − 4 = 176 people after one year with no observed low-energy deaths. Its deer balance was 416 + 69 births − 3 hunts − 59 wolf kills − 42 other losses = 381. The pack itself had disappeared by day 365. Recheck predator viability over larger habitats and more seeds.
+
+### Ten-year extension and next tests
+
+On 256² seed 31415 at 400× the first three years of the longer run matched the daily baseline byte for byte. At day 3,650 the population was 45 + 43 − 21 = 67. No low-energy deaths or unmet rations were recorded against 160,913.3 person-days of demand. Deer fell from 27 to 11, with 22 births, seven hunts, 31 other losses and no arrivals. The fingerprint was 9ACE11DD390421AA. The decline warrants a longer viability study.
+
+Keep Phase 00 open. Next compare several larger habitats with and without people and predators. Separate calf recruitment, crowding, low energy and other natural mortality. Record what happens to individual households before shortage, especially when farming begins. Test an occupied save branch across a season boundary using a disposable fixture. Measure readback latency, GPU costs, allocation peaks and visual motion at low speeds. Continue to protect user worlds and keep experimental changes isolated from the live host.
