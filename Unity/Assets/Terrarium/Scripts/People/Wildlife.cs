@@ -17,7 +17,7 @@ namespace Terrarium
         public Vector2 fearFrom; public float fear;   // where the last attack came from, and how afraid
         public float meatDays;          // remaining wolf rations at the current kill
         public int fastDays;
-        public int starvingDays;
+        public int starvingDays;       // total exhausted wolf-days in the surviving pack
         public float mortalityDebt;
         public Herd prey;                    // wolves: the herd being followed
         public int id;
@@ -110,6 +110,22 @@ namespace Terrarium
             return v;
         }
 
+        const float BackgroundHazard = .0003f;
+        const float MaxDeerRecruitment = .32f;
+        // Spring pulses precede a year of background mortality. At range
+        // capacity a well-fed herd can replace that turnover. No allowance
+        // is made for hunting, predators, hunger or excess crowding.
+        static readonly float DeerTurnover = (float)(Math.Pow(1.0 - BackgroundHazard, -365) - 1);
+
+        public static float DeerCalfRate(float crowd)
+        {
+            return Mathf.Max(0, MaxDeerRecruitment -
+                (MaxDeerRecruitment - DeerTurnover) * crowd * crowd * crowd);
+        }
+
+        public float DeerRange => Mathf.Max(1, (float)N * N * 36f / 1e6f * 15f *
+            Mathf.Clamp(meanForage < 0 ? .5f : meanForage, .3f, .8f) / .5f);
+
         /// <summary>One day of life for every herd and pack.</summary>
         public void Day(float phase, Society people, Action<string> chronicle)
         {
@@ -118,7 +134,11 @@ namespace Terrarium
             // the land carries only so many: red deer about 15 a km² in good mixed country, ibex about 4.
             // Crowding cuts the calf crop, and past the limit hunger and disease take the surplus.
             float km2 = (float)N * N * 36f / 1e6f;
-            float crowdDeer = Count(Species.Deer) / Mathf.Max(1, km2 * 15f * MeanForage() / .5f);
+            UpdateMeanForage();
+            float crowdDeer = Count(Species.Deer) / DeerRange;
+            // Round the spring cohort once across herds. Carry only the
+            // fractional remainder within this day's deterministic traversal.
+            double calfRemainder = .5;
             float crowdIbex = Count(Species.Ibex) / Mathf.Max(1, km2 * 4f);
             for (int k = herds.Count - 1; k >= 0; k--)
             {
@@ -169,7 +189,7 @@ namespace Terrarium
                     h.count -= Mathf.Max(1, Mathf.RoundToInt(h.count * .03f));
                     if (h.species == Species.Deer) deerHungry += before - Mathf.Max(0, h.count);
                 }
-                if (rng.Next() < .0003f * h.count * (1 + 3 * Mathf.Max(0, crowd - 1))) h.count--;   // old age, accidents, disease: about one in ten a year, more when crowded
+                if (rng.Next() < BackgroundHazard * h.count * (1 + 3 * Mathf.Max(0, crowd - 1))) h.count--;   // old age, accidents, disease: about one in ten a year, more when crowded
                 if (crowd > 1.2f && rng.Next() < .02f * (crowd - 1.2f))
                 {
                     int remaining = Mathf.Max(0, h.count);
@@ -181,12 +201,19 @@ namespace Terrarium
                 // the calves: crowding and a poor summer mean fewer
                 if (birth)
                 {
-                    // Energy already limits hungry animals. Concentrate competition
-                    // for calving habitat near the carrying capacity of the range.
-                    float space = Mathf.Clamp01(1 - crowd * crowd * crowd);
-                    float calves = h.count * (h.species == Species.Deer ? .32f : .25f)
-                        * Mathf.Clamp01(h.energy * 1.3f) * space;
-                    h.count += Mathf.RoundToInt(calves);
+                    float condition = Mathf.Clamp01(h.energy * 1.3f);
+                    if (h.species == Species.Deer)
+                    {
+                        calfRemainder += h.count * DeerCalfRate(crowd) * condition;
+                        int calves = (int)calfRemainder;
+                        calfRemainder -= calves;
+                        h.count += calves;
+                    }
+                    else
+                    {
+                        float space = Mathf.Clamp01(1 - crowd * crowd * crowd);
+                        h.count += Mathf.RoundToInt(h.count * .25f * condition * space);
+                    }
                 }
                 if (h.species == Species.Deer) deerBorn += h.count - before;
                 // big herds split
@@ -207,7 +234,7 @@ namespace Terrarium
         }
 
         float meanForage = -1; int meanForageDay;
-        float MeanForage()
+        void UpdateMeanForage()
         {
             // the land's grazing, averaged now and then (cheap enough every 30 days)
             // a year-long running mean, so the lean months of winter do not count as a famine
@@ -217,7 +244,6 @@ namespace Terrarium
                 float now = (float)(f / land.forage.Length);
                 meanForage = meanForage < 0 ? .5f : meanForage + (now - meanForage) * .08f;
             }
-            return Mathf.Clamp(meanForage, .3f, .8f);
         }
 
         int EdgeBlock()
@@ -265,7 +291,7 @@ namespace Terrarium
             // grazer hazard and the existing wolf territory area for crowding.
             float territories = (float)N * N * 36f / 1e6f / 12f;
             float pressure = Count(Species.Wolf) / Mathf.Max(1, territories);
-            w.mortalityDebt += .0003f * w.count * (1 + 3 * Mathf.Max(0, pressure - 1));
+            w.mortalityDebt += BackgroundHazard * w.count * (1 + 3 * Mathf.Max(0, pressure - 1));
             w.energy -= DailyCost;
             // Start hunting when there is room for a typical kill in body
             // reserves plus five days of cached food. Leave at least ten
@@ -314,17 +340,28 @@ namespace Terrarium
                 longestFast = Mathf.Max(longestFast, ++w.fastDays);
                 if (w.energy >= huntAt) { w.prey = null; w.target = w.pos; }
             }
-            // Pack condition is an average. At exhaustion, accumulate fasting
-            // days per animal instead of killing one member every calendar day.
+            // Reserves are per wolf. Compare exposure with the same units:
+            // two wolves exhausted for six days have each endured six days.
+            // Count only days after the pack has exhausted its body reserves.
             if (w.energy > 0) w.starvingDays = 0;
             else
             {
                 w.energy = 0;
                 w.starvingDays += w.count;
             }
-            if (w.starvingDays >= 12 || w.mortalityDebt >= 1)
+            const int ExposureDays = 12;
+            bool starvation = w.starvingDays >= ExposureDays * w.count;
+            if (starvation || w.mortalityDebt >= 1)
             {
-                if (w.starvingDays >= 12) { w.starvingDays -= 12; wolfStarved++; }
+                // Remove the lost animal's share. Once the weakest dies,
+                // retain exposure among survivors and charge another twelve
+                // wolf-days for the next loss if the fast continues.
+                w.starvingDays -= w.starvingDays / w.count;
+                if (starvation)
+                {
+                    w.starvingDays = Mathf.Max(0, w.starvingDays - ExposureDays);
+                    wolfStarved++;
+                }
                 else w.mortalityDebt -= 1;
                 wolfLost++; w.count--;
                 if (w.count == 0) { herds.Remove(w); return; }

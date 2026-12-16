@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from ecology_phase0 import summarize
+from ecology_phase0 import check_stability, summarize
 
 
 class EcologyTests(unittest.TestCase):
@@ -46,6 +46,34 @@ class EcologyTests(unittest.TestCase):
         rows[8]["wolfStarved"] = 1
         with self.assertRaisesRegex(ValueError, "hunt balance on day 8"):
             self.check(rows)
+
+    def test_late_screen(self):
+        # Founding overshoot is outside the measured windows. A small
+        # breeding pack can alternate between two and three animals.
+        rows = self.daily()[:16]
+        for i, row in enumerate(rows):
+            row.update(deer=410 - i * 10 if i < 10 else 200 + i % 2, wolves=2 + i % 2)
+        with redirect_stdout(io.StringIO()):
+            check_stability(rows)
+            with self.assertRaisesRegex(ValueError, "16 complete"):
+                check_stability(rows[:-1])
+            for i, row in enumerate(rows):
+                row["deer"] = 220 - i
+            with self.assertRaisesRegex(ValueError, "continuous deer decline"):
+                check_stability(rows)
+            for i, row in enumerate(rows):
+                row["deer"] = 200 if i < 13 else 145
+            with self.assertRaisesRegex(ValueError, "deer window shift"):
+                check_stability(rows)
+            with self.assertRaisesRegex(ValueError, "fully coupled"):
+                summarize(self.trace, 100, True, require_stability=True)
+
+    def test_lone_wolf_is_not_viable(self):
+        rows = self.daily()
+        rows[-1].update(wolfLost=1, wolves=1)
+        self.check(rows, require_coexistence=True)
+        with self.assertRaisesRegex(ValueError, "breeding pair"):
+            self.check(rows, require_stability=True)
 
     def test_missing_final_day(self):
         with self.assertRaisesRegex(ValueError, "complete years"):

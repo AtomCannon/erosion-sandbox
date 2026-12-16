@@ -23,10 +23,10 @@ namespace Terrarium.EditorTools
         double started, measured;
         int firstDay, firstFrame, lastFrame, errors;
         bool sampling, checkDisk, resuming, provisioning;
-        int resumeDay, wildYears;
+        int resumeDay, wildYears, timeoutSeconds;
         readonly List<Land> seasons = new List<Land>();
         double pausedAt;
-        int traced = -1, initialDeer, initialWolves;
+        int traced = -1, initialDeer, initialWolves, priorDeer;
         ulong history = 14695981039346656037UL;
         StreamWriter trace;
         string expectedHistory;
@@ -79,6 +79,7 @@ namespace Terrarium.EditorTools
                 world.SetActive(false);
                 sim = world.AddComponent<TerrariumSim>();
                 daysRequested = Option("-terrariumDays", 30, 1, 365000);
+                timeoutSeconds = Option("-terrariumTimeoutSeconds", 600, 1, 86400);
                 wildYears = Option("-terrariumWildYears", 0, 0, 100);
                 if (wildYears > 0 && daysRequested < 365)
                     throw new ArgumentException("Wildlife replay needs a full year of observations.");
@@ -198,6 +199,12 @@ namespace Terrarium.EditorTools
             }
             var s = life.Society;
             var w = life.Wild;
+            float phase = sim.Climate.PhaseAt(day * (double)sim.Climate.yearLength / 365);
+            if (day > 0 && phase > .2f && phase < .2f + 1f / 365f)
+            {
+                float crowd = priorDeer / w.DeerRange;
+                Debug.Log(FormattableString.Invariant($"Calving audit day={day} deer={priorDeer} range={w.DeerRange:F2} crowd={crowd:F4} rate={Wildlife.DeerCalfRate(crowd):F4} born={w.deerBorn}"));
+            }
             if (day == 0)
             {
                 w.closedBorders = Option("-terrariumClosed", 0, 0, 1) != 0;
@@ -208,6 +215,7 @@ namespace Terrarium.EditorTools
                 Debug.Log($"Founding wild potential={life.Land.AnnualWildFood():F1} person-days/year fit={life.fitFoundersToLand}");
             }
             int deer = w.Count(Species.Deer), wolves = w.Count(Species.Wolf);
+            priorDeer = deer;
             if (initialDeer + w.deerBorn + w.deerArrived - w.deerHunted - w.deerPredated - w.deerLost != deer)
                 throw new InvalidOperationException("Deer ledger mismatch on day " + day);
             if (initialWolves + w.wolfBorn + w.wolfArrived - w.wolfLost != wolves ||
@@ -251,6 +259,12 @@ namespace Terrarium.EditorTools
                 foreach (var p in b.People()) { Mix(p.id); Number(p.health); Number(p.energy); Mix((int)p.work); }
             }
             trace.WriteLine(FormattableString.Invariant($"{day},{history:X16},{sim.SimTime:R},{life.Land.version},{life.Structures.planVersion},{s.RandomState},{w.RandomState},{sim.Climate.temp:R},{s.Population},{deer},{wolves},{w.deerBorn},{w.deerHunted},{w.deerPredated},{w.deerLost},{w.deerArrived},{s.gatheredFood:F1},{s.fishFood:F1},{s.gameFood:F1},{s.grainFood:F1},{s.requiredFood:F1},{s.missingFood:F1},{s.spoilage:F1},{w.deerHungry},{w.deerCrowded},{w.wolfBorn},{w.wolfLost},{w.wolfArrived},{s.starved},{w.packDays},{w.attackDays},{w.wolfKills},{w.longestFast},{w.wolfStarved}"));
+            if (day > 0 && day % 365 == 0)
+            {
+                // Flush the complete year even if the editor later times out.
+                trace.Flush();
+                Debug.Log(FormattableString.Invariant($"Year audit year={day / 365} deer={deer} born={w.deerBorn} lost={w.deerLost} hungry={w.deerHungry} killed={w.deerPredated} hunted={w.deerHunted} wolves={wolves}"));
+            }
         }
 
         void Tick()
@@ -258,7 +272,7 @@ namespace Terrarium.EditorTools
             try
             {
                 double now = EditorApplication.timeSinceStartup;
-                if (errors > 0 || now - started > 600)
+                if (errors > 0 || now - started > timeoutSeconds)
                     throw new InvalidOperationException($"Runtime errors={errors}, elapsed={now - started:F2}s.");
                 if (diskCheck != null)
                 {
@@ -337,6 +351,7 @@ namespace Terrarium.EditorTools
                 long allocated = Profiler.GetTotalAllocatedMemoryLong();
                 if (camera) Snapshot();
                 CheckEmptyHabitat();
+                CheckCalving();
                 if (wildYears > 0) ReplayWildlife();
                 using var graph = new MemoryStream();
                 var refs = new object[] { sim };
@@ -383,10 +398,47 @@ namespace Terrarium.EditorTools
             wild.Day(.5f, empty, null);
             if (pack.meatDays != 0 || Mathf.Abs(pack.energy - .5f) > .00001f)
                 throw new InvalidOperationException("A single cached meal was not debited correctly.");
-            for (int d = 0; d < 60; d++) wild.Day(.5f, empty, null);
+            pack.energy = 0;
+            for (int d = 0; d < 11; d++) wild.Day(.5f, empty, null);
+            if (pack.count != 3 || pack.starvingDays != 33)
+                throw new InvalidOperationException("Pack size accelerated exposure.");
+            wild.Day(.5f, empty, null);
+            if (pack.count != 2 || wild.wolfStarved != 1 || pack.starvingDays != 12)
+                throw new InvalidOperationException("Incorrect survivor exposure.");
+            for (int d = 0; d < 48; d++) wild.Day(.5f, empty, null);
             if (wild.Count(Species.Wolf) != 0 || wild.wolfStarved != 3 || wild.wolfKills != 0 ||
                 wild.wolfBorn != 0 || wild.wolfArrived != 0)
                 throw new InvalidOperationException("A pack survived without any food source.");
+        }
+
+        // Hold condition and density constant. A herd's representation
+        // must not erase an entire cohort by rounding small groups to zero.
+        void CheckCalving()
+        {
+            double survival = Math.Pow(1 - .0003, 365);
+            if (Math.Abs((1 + Wildlife.DeerCalfRate(1)) * survival - 1) > .000001 ||
+                Wildlife.DeerCalfRate(0) != .32f || Wildlife.DeerCalfRate(1.3f) != 0)
+                throw new InvalidOperationException("Invalid deer turnover response.");
+
+            const int founders = 20;
+            foreach (int group in new[] { 1, 4, founders })
+            {
+                var land = new Land(sim);
+                var wild = new Wildlife(land, sim.N, 27182) { closedBorders = true };
+                var empty = new Society(sim, land, wild, 27182);
+                for (int i = 0; i < founders; i += group)
+                {
+                    int patch = i * 3 + 1;
+                    land.forage[patch] = 1;
+                    wild.herds.Add(new Herd { species = Species.Deer, count = group,
+                        energy = 1, pos = land.Center(patch) });
+                }
+                wild.Day(.201f, empty, null);
+                int survivors = founders - wild.deerLost;
+                int expected = (int)Math.Floor(.5 + survivors * Wildlife.DeerCalfRate(founders / wild.DeerRange));
+                if (wild.deerBorn != expected || wild.Count(Species.Deer) != survivors + expected)
+                    throw new InvalidOperationException("Calving depends on herd partition.");
+            }
         }
 
         // This control isolates population dynamics on one repeated habitat year.

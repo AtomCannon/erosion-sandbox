@@ -34,7 +34,51 @@ def habitat(path):
             previous = row
 
 
-def summarize(path, years, repeated, require_food=False, require_coexistence=False):
+def check_stability(rows):
+    """Screen closed, fully coupled year ends after the first ten years."""
+    window = min(10, (len(rows) - 10) // 2)
+    if window < 3:
+        raise ValueError("Stability requires at least 16 complete coupled years")
+    start = len(rows) - 2 * window
+    late = rows[start:]
+    print(f"  Year ends {start + 1}-{start + window} versus {start + window + 1}-{len(rows)}")
+    failures = []
+    for key in ("deer", "wolves"):
+        counts = [int(r[key]) for r in late]
+        early, recent = mean(counts[:window]), mean(counts[window:])
+        # Least-squares slope across evenly spaced year ends, expressed as
+        # the fitted change from first to last. Also show the actual sequence.
+        x = [i - (len(counts) - 1) / 2 for i in range(len(counts))]
+        slope = sum(t * v for t, v in zip(x, counts)) / sum(t * t for t in x)
+        change = slope * (len(counts) - 1)
+        tolerance = 1 if key == "wolves" else 0
+        print(f"  {key} {counts} means {early:.2f} to {recent:.2f}, fitted change {change:+.2f}")
+        if abs(recent - early) > max(tolerance, .10 * early):
+            failures.append(key + " window shift")
+        if abs(change) > max(tolerance, .15 * mean(counts)):
+            failures.append(key + " fitted trend")
+        if key == "deer" and all(b < a for a, b in zip(counts, counts[1:])):
+            failures.append("continuous deer decline")
+    # Include the previous year end as the boundary for cumulative events.
+    first, last = rows[start - 1], rows[-1]
+
+    def delta(key):
+        return int(last[key]) - int(first[key])
+
+    other = delta("lost") - delta("hungerLoss") - delta("crowdLoss")
+    print(f"  Deer net {delta('deer'):+}, births {delta('born')}, predation {delta('predated')}, "
+          f"human hunting {delta('hunted')}, hunger {delta('hungerLoss')}, "
+          f"crowding {delta('crowdLoss')}, other losses {other}")
+    if failures:
+        raise ValueError("Late stability screen failed - " + ", ".join(failures))
+
+
+def summarize(path, years, repeated, require_food=False, require_coexistence=False,
+              require_stability=False):
+    if require_stability and repeated:
+        raise ValueError("Stability requires a fully coupled daily trace")
+    if require_stability:
+        require_coexistence = True
     if years < 1:
         raise ValueError("Provide a positive year count")
     minima = {"deer": float("inf"), "wolves": float("inf")}
@@ -73,10 +117,14 @@ def summarize(path, years, repeated, require_food=False, require_coexistence=Fal
                   f"{mean(ends[-window:]):.1f}, last range {min(ends[-window:])} to {max(ends[-window:])}")
         if require_coexistence and minimum == 0:
             raise ValueError(f"No continuous {key} population")
+        if require_stability and key == "wolves" and minimum < 2:
+            raise ValueError("No breeding pair can remain with fewer than two wolves")
     if not repeated:
         last = rows[-1]
         print(f"  people {last['people']}, unmet rations {last['shortfall']}, "
               f"low-energy deaths {last['starved']}, spoilage {last['spoilage']}")
+        if require_stability:
+            check_stability(rows)
         if require_food and (int(last["people"]) <= 0 or float(last["need"]) <= 0 or
                              float(last["shortfall"]) or int(last["starved"])):
             raise ValueError("Expected residents with all demand met and no low-energy deaths")
@@ -89,11 +137,14 @@ if __name__ == "__main__":
     parser.add_argument("--habitat", action="store_true", help="Read annual TerrariumWild.csv files")
     parser.add_argument("--require-food", action="store_true", help="Require fed, surviving residents")
     parser.add_argument("--require-coexistence", action="store_true", help="Require deer and wolves every day")
+    parser.add_argument("--require-stability", action="store_true",
+                        help="Check daily coexistence and post-decade drift in 16+ coupled years")
     args = parser.parse_args()
     if args.habitat and args.require_food:
         parser.error("Habitat replays have no residents")
     for trace in args.traces:
         try:
-            summarize(trace, args.years, args.habitat, args.require_food, args.require_coexistence)
+            summarize(trace, args.years, args.habitat, args.require_food, args.require_coexistence,
+                      args.require_stability)
         except (ValueError, KeyError, OSError, csv.Error) as error:
             parser.exit(1, f"{trace.name} - {error}\n")
