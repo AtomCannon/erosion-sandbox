@@ -45,7 +45,7 @@ namespace Terrarium
             herds.Clear();
             float km2 = (float)N * N * 36f / 1e6f;
             // densities typical of temperate mountain forest and alpine pasture
-            int deer = Mathf.RoundToInt(km2 * 11), ibex = Mathf.RoundToInt(km2 * 2.5f), wolves = Mathf.Max(1, Mathf.RoundToInt(km2 / 55f));
+            int deer = Mathf.RoundToInt(km2 * 11), ibex = Mathf.RoundToInt(km2 * 2.5f), wolves = Mathf.RoundToInt(km2 / 55f);
             for (int placed = 0, guard = 0; placed < deer && guard < 5000; guard++)
             {
                 int i = RandomBlock(b => land.forage[b] > .35f && land.slope[b] < .6f && !land.IsWater(b));
@@ -158,7 +158,7 @@ namespace Terrarium
             if (phase > .3f && phase < .3f + 1f / 365f)
             {
                 if (Count(Species.Deer) < km2 * 2) { int i = EdgeBlock(); if (i >= 0) { Spawn(Species.Deer, land.Center(i), 8); deerArrived += 8; chronicle?.Invoke("Red deer wandered in from beyond the hills"); } }
-                if (Count(Species.Wolf) < 3 && rng.Next() < .5f) { int i = EdgeBlock(); if (i >= 0) { Spawn(Species.Wolf, land.Center(i), 3); chronicle?.Invoke("A wolf pack came over the passes"); } }
+                if (km2 >= 3 * 12f && Count(Species.Wolf) < 3 && rng.Next() < .5f) { int i = EdgeBlock(); if (i >= 0) { Spawn(Species.Wolf, land.Center(i), 3); chronicle?.Invoke("A wolf pack came over the passes"); } }
             }
         }
 
@@ -207,7 +207,7 @@ namespace Terrarium
             if (w.prey != null)
             {
                 w.target = w.prey.target + new Vector2(rng.Next() - .5f, rng.Next() - .5f) * 10;   // head them off where they are going
-                if (w.energy < 1f && Vector2.Distance(w.prey.pos, w.pos) < 600 && rng.Next() < .6f * Mathf.Clamp01(w.count / 4f) * (1.5f - w.prey.energy) * Mathf.Clamp01(w.prey.count / 6f) * (1 + land.snow[land.Index(w.prey.pos)]))   // deer flounder in deep snow
+                if (w.energy < 1f && Vector2.Distance(w.prey.pos, w.pos) * TerrariumSim.CellSize < 600 && rng.Next() < .6f * Mathf.Clamp01(w.count / 4f) * (1.5f - w.prey.energy) * Mathf.Clamp01(w.prey.count / 6f) * (1 + land.snow[land.Index(w.prey.pos)]))   // deer flounder in deep snow
                 {
                     if (w.prey.species == Species.Deer) deerPredated++;
                     w.prey.count--; w.prey.fear = 1; w.prey.fearFrom = w.pos;
@@ -245,7 +245,7 @@ namespace Terrarium
             Herd best = null; float bd = range;
             foreach (var h in herds)
             {
-                if (grazersOnly && h.species == Species.Wolf) continue;
+                if (h.count <= 0 || (grazersOnly && h.species == Species.Wolf)) continue;
                 float d = Vector2.Distance(h.pos, p); if (d < bd) { bd = d; best = h; }
             }
             return best;

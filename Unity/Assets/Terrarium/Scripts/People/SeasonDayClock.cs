@@ -21,6 +21,9 @@ namespace Terrarium
             scaledSeconds = total;
         }
 
+        internal bool DueAfter(double elapsedSeconds, double yearSeconds) =>
+            yearSeconds > 0 && scaledSeconds + elapsedSeconds * DaysPerYear >= yearSeconds;
+
         public bool TryConsume(double yearSeconds)
         {
             if (ProcessedThisFrame >= MaxDaysPerFrame || !(yearSeconds > 0) ||

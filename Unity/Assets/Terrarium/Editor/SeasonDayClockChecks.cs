@@ -81,8 +81,30 @@ namespace Terrarium.EditorTools
             Require(Drain(ref restored, 0) == 40 && Drain(ref restored, 0) == 25, "Restored debt.");
             try { SeasonDayClock.Restore(new SaveRoot { dayAcc = float.NaN }); throw new InvalidOperationException("Bad save accepted."); }
             catch (InvalidDataException) { }
+            CheckWeather();
             CheckReplacement();
             Debug.Log("Terrarium season-day clock, calendar, graph and save replacement checks passed.");
+        }
+
+        static void CheckWeather()
+        {
+            var a = new Climate();
+            var b = new Climate();
+            a.Reset(31415);
+            b.Reset(31415);
+            var saved = UnityEngine.Random.state;
+            try
+            {
+                for (int i = 0; i < 1000; i++)
+                {
+                    a.Step(TerrariumSim.DT, i * TerrariumSim.DT, 256, 20);
+                    _ = UnityEngine.Random.value;
+                    b.Step(TerrariumSim.DT, i * TerrariumSim.DT, 256, 20);
+                    Require(a.WeatherState == b.WeatherState && a.state == b.state && a.temp == b.temp,
+                        "Global random draws affected weather.");
+                }
+            }
+            finally { UnityEngine.Random.state = saved; }
         }
 
         static void CheckReplacement()

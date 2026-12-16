@@ -41,8 +41,15 @@ namespace Terrarium
         float tOff, stTimer = 20, windTarget = 6, angTarget, angOff;
         float tc, tw, tt, trh, tfront, tconv;
 
+        // Private stream keeps camera/UI randomness out of weather and lightning.
+        internal Rng weather = new Rng(23);
+        public uint WeatherState => weather.State;
+        float Range(float lo, float hi) => lo + (hi - lo) * weather.Next();
+
         public void Reset(int seed)
         {
+            weather = new Rng(seed * 47 + 23);
+            temp = 12; grow = 1; simTime = 0; angTarget = inversion = 0;
             precip = cloud = wave = flash = tOff = front = conv = stormWind = 0; state = Weather.Clear; stTimer = 20; light = 1;
             var r = new System.Random(seed * 13 + 5);
             prevailing = (float)r.NextDouble() * Mathf.PI * 2;
@@ -106,13 +113,13 @@ namespace Terrarium
             if (Year != year)
             {
                 year = Year;
-                dryYear = Mathf.Clamp(dryYear * .4f + (Random.value - .5f) * 1.6f, -1, 1);
-                warmYear = Mathf.Clamp(warmYear * .3f + (Random.value - .5f) * 2.4f, -2, 2);
+                dryYear = Mathf.Clamp(dryYear * .4f + (weather.Next() - .5f) * 1.6f, -1, 1);
+                warmYear = Mathf.Clamp(warmYear * .3f + (weather.Next() - .5f) * 2.4f, -2, 2);
                 if (insectYears > 0 && --insectYears == 0) insect = Vector4.zero;
-                else if (insectYears == 0 && dryYear + warmYear * .3f > .35f && Random.value < .5f)
+                else if (insectYears == 0 && dryYear + warmYear * .3f > .35f && weather.Next() < .5f)
                 {
-                    insectYears = 2 + Random.Range(0, 3);
-                    insect = new Vector4(Random.Range(.15f, .85f) * N, Random.Range(.15f, .85f) * N, Random.Range(.12f, .3f) * N, Random.Range(.5f, 1f));
+                    insectYears = 2 + (int)(weather.Next() * 3);
+                    insect = new Vector4(Range(.15f, .85f) * N, Range(.15f, .85f) * N, Range(.12f, .3f) * N, Range(.5f, 1f));
                     Event("Bark beetles are spreading through the conifers", now);
                 }
                 if (dryYear > .6f) Event("A drought year", now);
@@ -122,12 +129,12 @@ namespace Terrarium
                 stTimer -= dts;
                 if (stTimer <= 0)
                 {
-                    stTimer = 60 + Random.value * 120;
-                    float wet = new[] { .55f, .35f, .6f, .45f }[si] * (1 - .45f * dryYear), r = Random.value;
-                    if (Random.value > .3f)
+                    stTimer = 60 + weather.Next() * 120;
+                    float wet = new[] { .55f, .35f, .6f, .45f }[si] * (1 - .45f * dryYear), r = weather.Next();
+                    if (weather.Next() > .3f)
                         state = r < .06f + .1f * wet * (si == 1 ? 1.7f : 1) ? Weather.Storm : r < .1f + .6f * wet ? Weather.Rain : r < .72f ? Weather.Cloudy : Weather.Clear;
-                    windTarget = new[] { 4f, 7f, 10f, 19f }[(int)state] * (.7f + .6f * Random.value);
-                    angTarget = (Random.value - .5f) * (state == Weather.Clear ? 2.2f : 1.0f);
+                    windTarget = new[] { 4f, 7f, 10f, 19f }[(int)state] * (.7f + .6f * weather.Next());
+                    angTarget = (weather.Next() - .5f) * (state == Weather.Clear ? 2.2f : 1.0f);
                 }
             }
             else state = Weather.Clear;
@@ -151,7 +158,7 @@ namespace Terrarium
             grow = Noise.Sm(2, 14, temp);
             grass = LerpKeys(Phase, new[] { new Color(.40f, .56f, .24f), new Color(.42f, .50f, .23f), new Color(.58f, .50f, .25f), new Color(.47f, .44f, .33f) });
             // rare earthquakes on the fault, about one strong one every 400 landscape years
-            if (Random.value < dts / yearLength * morph / 400f) Quake(5.5f + Random.value * 1.5f, now);
+            if (weather.Next() < dts / yearLength * morph / 400f) Quake(5.5f + weather.Next() * 1.5f, now);
         }
 
         /// <summary>Start an earthquake of a given magnitude: shaking, and a slip on the fault.</summary>

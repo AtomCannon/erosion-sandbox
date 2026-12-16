@@ -26,6 +26,7 @@ namespace Terrarium.EditorTools
         int traced = -1, initialDeer;
         ulong history = 14695981039346656037UL;
         StreamWriter trace;
+        string expectedHistory;
         string result;
         System.Collections.IEnumerator diskCheck;
 
@@ -86,7 +87,11 @@ namespace Terrarium.EditorTools
                 // Hold physical time fixed until both asynchronous maps and the founders are ready.
                 sim.paused = true;
                 life = world.AddComponent<PeopleWorld>();
+                life.fitFoundersToLand = Option("-terrariumCrowded", 0, 0, 1) == 0;
                 life.people = Option("-terrariumPeople", 1, 0, 1) != 0;
+                var args = Environment.GetCommandLineArgs();
+                int expected = Array.IndexOf(args, "-terrariumExpect");
+                if (expected >= 0) expectedHistory = args[expected + 1];
                 trace = new StreamWriter("Library/TerrariumDays.csv");
                 trace.WriteLine("day,history,time,eco,plan,societyRng,wildRng,temp,people,deer,wolves,born,hunted,predated,lost,arrived,gather,fish,meat,grain,need,shortfall,spoilage");
                 if (Option("-terrariumRender", 0, 0, 1) == 1)
@@ -130,6 +135,13 @@ namespace Terrarium.EditorTools
         HashSet<int> Audit(Society society)
         {
             var ids = new HashSet<int>();
+            var land = life.Land;
+            for (int i = 0; i < land.plantFood.Length; i++)
+            {
+                CheckStock(land.plantFood[i], "plants");
+                CheckStock(land.fish[i], "fish");
+                CheckStock(land.forage[i], "forage");
+            }
             foreach (var b in society.AllBands)
             {
                 CheckStock(b.food, "food");
@@ -172,17 +184,32 @@ namespace Terrarium.EditorTools
             var s = life.Society;
             var w = life.Wild;
             int deer = w.Count(Species.Deer), wolves = w.Count(Species.Wolf);
-            if (day == 0) initialDeer = deer;
+            if (day == 0)
+            {
+                initialDeer = deer;
+                Debug.Log($"Founding wild potential={life.Land.AnnualWildFood():F1} person-days/year fit={life.fitFoundersToLand}");
+            }
             if (initialDeer + w.deerBorn + w.deerArrived - w.deerHunted - w.deerPredated - w.deerLost != deer)
                 throw new InvalidOperationException("Deer ledger mismatch on day " + day);
             // Stable ordered fingerprint of sampled outcomes. Excludes real time, visuals and frame counters.
             void Mix(int v) => history = unchecked((history ^ (uint)v) * 1099511628211UL);
             void Number(float v) => Mix(BitConverter.SingleToInt32Bits(v));
             Mix(day); Mix((int)s.RandomState); Mix((int)w.RandomState);
+            Mix((int)life.LandRandomState); Mix((int)sim.Climate.WeatherState);
+            Mix(life.Land.version); Mix(life.Structures.planVersion);
+            Mix(w.deerBorn); Mix(w.deerHunted); Mix(w.deerPredated); Mix(w.deerLost); Mix(w.deerArrived);
+            Number((float)s.gatheredFood); Number((float)s.fishFood); Number((float)s.gameFood);
+            Number((float)s.grainFood); Number((float)s.requiredFood); Number((float)s.missingFood);
             Mix(s.births); Mix(s.deaths); Mix(s.starved); Number(sim.Climate.temp);
             foreach (var h in w.herds) { Mix(h.id); Mix(h.count); Number(h.energy); Number(h.pos.x); Number(h.pos.y); }
             foreach (var b in s.AllBands)
             {
+                if (day % 365 == 0)
+                {
+                    float area = 0;
+                    foreach (var f in b.fields) area += f.Ha;
+                    Debug.Log($"Band audit d={day} tribe={b.tribe.id} settled={b.settled} people={b.Count} ha={area:F1} stores={b.food:F1}");
+                }
                 Number(b.food); Number(b.wood); Number(b.camp.x); Number(b.camp.y);
                 foreach (var p in b.People()) { Mix(p.id); Number(p.health); Number(p.energy); Mix((int)p.work); }
             }
@@ -251,6 +278,8 @@ namespace Terrarium.EditorTools
                 var ids = Audit(life.Society);
 
                 trace.Dispose();
+                if (expectedHistory != null && !string.Equals(expectedHistory, history.ToString("X16"), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"History mismatch at day {days}: expected {expectedHistory}, got {history:X16}");
                 double elapsed = now - measured;
                 long allocated = Profiler.GetTotalAllocatedMemoryLong();
                 if (camera) Snapshot();
@@ -261,6 +290,8 @@ namespace Terrarium.EditorTools
                 graph.Position = 0;
                 var copy = (SaveRoot)GraphSerializer.Load(graph, refs, out string report);
                 if (report.Length != 0 || copy.day != root.day || copy.dayAcc != root.dayAcc ||
+                    copy.climate.WeatherState != root.climate.WeatherState || copy.rng.State != root.rng.State ||
+                    copy.wild.RandomState != root.wild.RandomState || copy.society.RandomState != root.society.RandomState ||
                     copy.dayAccCorrection != root.dayAccCorrection || !ids.SetEquals(Audit(copy.society)))
                     throw new InvalidOperationException("Graph round trip failed. " + report);
                 using var state = new MemoryStream();

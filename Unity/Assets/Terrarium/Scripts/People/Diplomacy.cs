@@ -186,26 +186,23 @@ namespace Terrarium
             Send(JourneyKind.Trade, from, to, from.camp, to.camp, 2 + (int)(R() * 2), true, () =>
             {
                 if (to.households.Count == 0 || from.households.Count == 0) return;
-                // grain for meat and hides: each side ends up with a little more than it gave
+                // Exchanging goods does not create calories. Grain aid is debited below.
                 bool market = HasMarket(from) || HasMarket(to);
-                float swap = Mathf.Min(180, Mathf.Min(from.food, to.food) * .04f) * (market ? 1.5f : 1);
-                from.food += swap * .5f; to.food += swap * .5f;
                 r.standing = Mathf.Min(1, r.standing + .04f);
                 SwapGoods(from, to); if (market) SwapGoods(from, to);
                 // partners look after each other: a full granary sends grain home with traders from a hungry place
                 Band rich = from.food >= to.food ? from : to, poor = rich == from ? to : from;
                 float pn = 0; foreach (var p in poor.People()) pn += p.Need;
                 float rn = 0; foreach (var p in rich.People()) rn += p.Need;
-                if (pn > 0 && poor.food < pn * 20 && rich.food > rn * 200)
+                float surplus = rich.food - (rich.settled ? Reserve(rich, rn, sim.LifePhase) : rn * 200);
+                if (pn > 0 && poor.food < pn * 20 && surplus > 0)
                 {
-                    float give = Mathf.Min((rich.food - rn * 200) * .15f, pn * 40);
+                    float give = Mathf.Min(surplus * .15f, pn * 40);
                     rich.food -= give; poor.food += give; r.standing = Mathf.Min(1, r.standing + .05f);
                     Note(r, $"The {rich.name} sent grain to their hungry trading partners, the {poor.name}");
                 }
                 LearnFrom(to, from.tribe); LearnFrom(from, to.tribe);
-                bool fromFarms = from.settled, toFarms = to.settled;
-                string goods = fromFarms && !toFarms ? "grain for meat and hides" : !fromFarms && toFarms ? "hides and meat for grain" : "flint and hides";
-                if (R() < .1f) Note(r, $"Traders of the {from.name} exchanged {goods} with the {to.name}");
+                if (R() < .1f) Note(r, $"Traders of the {from.name} visited the {to.name}");
                 else r.last = $"Traders of the {from.name} visited the {to.name}";
             });
         }

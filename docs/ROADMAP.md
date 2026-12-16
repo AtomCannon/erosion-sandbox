@@ -43,7 +43,7 @@ Keep graphics, UI, historical records, diagnostics and save compatibility moving
 
 ## Time and space
 
-The prototype uses 6 m cells, an adaptive physical step up to 0.15 simulated seconds, 2,400 simulated seconds per season year, 365 daily decisions per year and a default landscape multiplier of 20. At 4× a year takes ten minutes if the machine sustains the requested rate. The atmosphere has its own acceleration. These settings describe the baseline.
+The original prototype used 6 m cells, an adaptive physical step up to 0.15 simulated seconds, 2,400 simulated seconds per season year, 365 daily decisions per year and a default landscape multiplier of 20. At 4× a year takes ten minutes if the machine sustains the requested rate. The atmosphere has its own acceleration. These settings describe the baseline. Phase 00 has since adopted fixed 0.15 s ticks and simulation-time sampling. See [the engine map](ENGINE.md) for current behavior and open presentation work.
 
 The destination has coordinated presentation, fast physics, weather, ecological, civilizational, geological and historical time. Track actual elapsed work, outstanding work, sample dates and chronology. A day counter alone cannot recreate a missed storm, temperature, flood or harvest. Prefer reducing achieved speed under load to losing events. Aggregate only after validating equivalent outcomes. Explicitly distinguish geological preview, ecological observation, historical progression, real-time viewing, century lapse and research runs.
 

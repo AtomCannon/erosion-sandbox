@@ -55,6 +55,7 @@ namespace Terrarium
                     if (st != null && st.kind[st.Cell(land.Center(j))] != 0 && !OwnField(self, j)) continue;
                     arable += (.4f + .6f * Mathf.Clamp01(land.organic[j])) * (1 - .4f * (land.broad[j] + land.conifer[j])) * (1 - land.slope[j] * 3);
                 }
+            if (arable <= 0) return -99;
             float above = 99; for (int y = Math.Max(0, y0 - 3); y <= Math.Min(G - 1, y0 + 3); y++) for (int x = Math.Max(0, x0 - 3); x <= Math.Min(G - 1, x0 + 3); x++)
                 { int j = y * G + x; if (land.IsShallowWater(j)) above = Mathf.Min(above, land.height[i] - land.height[j] - land.water[j]); }
             float flood = Mathf.Clamp01((6 - above) / 6f) * 4 + t.floods[i] * 3;   // a village lasts generations: it wants to sit well above the water
@@ -103,7 +104,9 @@ namespace Terrarium
                 int x = x0 + Mathf.RoundToInt(Mathf.Cos(a) * r), y = y0 + Mathf.RoundToInt(Mathf.Sin(a) * r);
                 if (!land.Inside(x, y)) continue;
                 int i = y * G + x; if (!t.known[i]) continue;
-                float sc = FarmScore(t, self, i) - r * .01f;
+                float score = FarmScore(t, self, i);
+                if (score <= -99) continue; // even the least bad flooded or frozen site is unusable
+                float sc = score - r * .01f;
                 if (sc > bs) { bs = sc; best = i; }
             }
             return best;
@@ -365,20 +368,29 @@ namespace Terrarium
                     }
                 }
             }
-            else if (b.projects.Count > 0)
+            else if (b.projects.Count > 0 && b.food > b.Count * 10)
             {
                 // --- the slack season: clearing and building
                 float tfB = ToolFactor(b);
-                var pr = b.projects[0];
+                // A newly settled camp needs its first field before expanding buildings.
+                int index = b.fields.Count == 0 ? b.projects.FindIndex(project => project.what == "field") : 0;
+                if (index < 0) index = 0;
+                var pr = b.projects[index];
                 int take = Mathf.CeilToInt(workers.Count * .4f);
+                // Before the first crop, clearing competes directly with today's subsistence.
+                // Keep most hands gathering while reserves are below one season.
+                if (!b.fields.Exists(field => field.cropYears > 0) && b.food < b.Count * 365f / 4)
+                    take = Mathf.Min(take, Mathf.Max(1, workers.Count / 6));
                 for (int k = 0; k < take && workers.Count > 0 && pr.labour > 0; k++)
                 {
-                    var p = workers[workers.Count - 1]; if (p.age < 14) break;
-                    workers.RemoveAt(workers.Count - 1);
+                    int adult = workers.FindLastIndex(worker => worker.age >= 14);
+                    if (adult < 0) break;
+                    var p = workers[adult];
+                    workers.RemoveAt(adult);
                     p.work = Work.Build; p.site = pr.site + Jitter() * .6f;
                     pr.labour -= (.5f + p.skill) * (.35f + .65f * p.health) * tfB;
                 }
-                if (pr.labour <= 0) { b.projects.RemoveAt(0); pr.done(); }
+                if (pr.labour <= 0) { b.projects.RemoveAt(index); pr.done(); }
             }
             if (phase > .66f && phase < .66f + 1.5f / 365f && day - b.harvestYear > 200)
             {

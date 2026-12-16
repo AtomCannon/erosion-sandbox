@@ -91,7 +91,9 @@ namespace Terrarium
             int sl = r.ReadInt32(); Restore(St, r.ReadBytes(sl), GraphicsFormat.R8G8B8A8_UNorm);
             Clear(F); Clear(Tm);
             SimTime = simTime;
-            Eco = null; Eco2 = null; Eco3 = null; Eco4 = null; Eco5 = null; EcoVersion = 0; ecoPending = false; ecoTimer = 0; ignite = Vector4.zero;
+            ResetPacing();
+            Climate.weather ??= new Rng(seed * 47 + 23);
+            Eco = null; Eco2 = null; Eco3 = null; Eco4 = null; Eco5 = null; EcoVersion = 0; ecoPending = 0; ecoTimer = 0; ignite = Vector4.zero;
             Air.Reset(Climate.rh, Climate.temp);
             SetUniforms(DT);
             Heights();

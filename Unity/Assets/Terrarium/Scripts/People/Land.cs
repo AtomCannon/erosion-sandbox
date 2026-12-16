@@ -6,7 +6,7 @@ namespace Terrarium
 {
     /// <summary>
     /// What people and animals can know about the land, on the 256² ecology grid (one block is 8 cells,
-    /// 48 m, on a 2048² world). Rebuilt from the simulation's half-second summaries, so everything that
+    /// 48 m, on a 2048² world). Rebuilt from scheduled physical-time summaries, so everything that
     /// lives here reacts to the real water, snow, plants, fire and ground underneath.
     /// Also holds the food that grows on the land for foragers and grazers, which the simulation does
     /// not track: wild plant food (berries, nuts, roots) and grazing.
@@ -57,7 +57,7 @@ namespace Terrarium
         /// <summary>Copy the latest summaries. Returns false if nothing new has arrived.</summary>
         public bool Refresh(bool first)
         {
-            if (sim.Eco == null || sim.Eco3 == null || sim.Eco4 == null || sim.Eco5 == null) return false;
+            if (sim.EcoVersion == 0 || sim.Eco == null || sim.Eco3 == null || sim.Eco4 == null || sim.Eco5 == null) return false;
             if (sim.EcoVersion == version) return false;
             version = sim.EcoVersion;
             int n = G * G;
@@ -117,6 +117,20 @@ namespace Terrarium
             float warm = Mathf.Clamp01((MeanTempAt(i) + 2) / 8f);
             return AreaHa * warm * season * (shrub[i] * 26f + broad[i] * 18f + grass[i] * 3f + conifer[i] * 1.5f) * (1 - .8f * snow[i]);
         }
+        // Estimate renewable person-days for founding only. Reserve half of peak plant
+        // stocks for seasonal inaccessibility and competing use. Fish growth is logistic.
+        public double AnnualWildFood()
+        {
+            double seasons = 0, plants = 0, fishery = 0;
+            for (int d = 0; d < 365; d++) seasons += SeasonFood(d / 365f);
+            for (int i = 0; i < G * G; i++)
+            {
+                plants += PlantCapacity(i, 1);
+                fishery += FishCapacity(i);
+            }
+            return plants * seasons * .035 * .5 + fishery * (.8 / 4 + .0005 * 365);
+        }
+
         // grazing index: fresh grass and browse, none under deep snow
         float ForageCapacity(int i)
         {
@@ -182,7 +196,8 @@ namespace Terrarium
             {
                 if (!IsShallowWater(i)) { fish[i] *= .5f; continue; }
                 float k = FishCapacity(i);
-                fish[i] += .8f / 365f * fish[i] * (1 - fish[i] / Mathf.Max(k, .01f)) + .0005f * k;
+                float growth = .8f / 365f * fish[i] * (1 - fish[i] / Mathf.Max(k, .01f)) + .0005f * k;
+                fish[i] = Mathf.Max(0, fish[i] + growth);
                 // spawning beds: clean gravel in flowing water, the year's young appear in late spring
                 if (phase > .22f && phase < .23f && mat[i] == 2 && turbid[i] < .08f) fish[i] += .15f * k;
                 if (!run && !drift && rng.Next() > .1f) continue;

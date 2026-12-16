@@ -16,7 +16,9 @@ A real landscape works on time scales from seconds (a flood wave) to millennia (
 
 Glaciers use the landscape clock capped at 20x, because ice flow needs short steps to stay stable.
 
-The water clock takes one step every rendered frame. The step length adapts, up to 0.15 s, so motion stays smooth at every speed. Slow processes run on a separate tick about twice per simulated second.
+The water clock uses fixed 0.15 s simulation steps. The frame budget controls how many run. Each step updates weather, water, derived maps, atmosphere and motion in a stable order. Slow processes run about twice per simulated second. Physical time waits for the initial maps and founding, pending map requests and daily decisions. Under load the achieved speed can fall. At 1× only about 6.7 distinct physical states are available each second. Smooth observation at that speed will need presentation interpolation.
+
+Ecology and air samples now follow simulation time. New components default to 6 s for ecology and 2 s for air. The ecology interval is serialized, so older scenes can retain a different value. Record it when comparing runs. Clock checks and the daily history comparison are described in the [Phase 0 record](../PHASE_0.md).
 
 The atmosphere runs as a 3x time-lapse of the water clock, so a storm crosses the map in a few minutes at 1x. Its rain reaches the ground at real intensities: 1 to 10 mm/h in steady rain and up to about 50 mm/h in the heaviest convective cells.
 
